@@ -14,7 +14,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import com.chevi.app.brain.MeetingNotesHelper
+import com.chevi.app.data.SettingsStore
 import com.chevi.app.diagnostics.CheviLogger
 import com.chevi.app.phone.LoomAccessibilityService
 import com.chevi.app.service.BudsService
@@ -97,7 +99,7 @@ class FloatingHudController(private val context: Context) {
                 }
                 notesChip = notesBtn
                 row.addView(notesBtn)
-                row.addView(makeChip("×", "#FB7185") { collapse() })
+                row.addView(makeChip("✕", "#FB7185") { dismissHudOnly() })
                 actionRow = row
 
                 container.addView(dotView)
@@ -142,8 +144,16 @@ class FloatingHudController(private val context: Context) {
             params = null
             pillLabel = null
             actionRow = null
+            notesChip = null
             expanded = false
         }
+    }
+
+    private fun dismissHudOnly() {
+        SettingsStore.get(appCtx).update { it.copy(floatingHudEnabled = false) }
+        BudsService.refreshSuperpowers(appCtx)
+        hide()
+        Toast.makeText(appCtx, "Floating pill hidden — Loom voice & features stay active", Toast.LENGTH_SHORT).show()
     }
 
     private fun makeChip(label: String, hexColor: String, onClick: () -> Unit): TextView =
