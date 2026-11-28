@@ -309,14 +309,9 @@ class ToolRegistry {
                     }
                     val (_, number) = resolveContactNumber(ctx, recipient)
                         ?: return@ToolDefinition "Could not find phone number for $recipient (check Contacts permission)"
-                    val cleanDigits = number.replace(Regex("[^0-9+]"), "").let {
-                        if (it.startsWith("+")) it.drop(1) else if (it.length == 10) "91$it" else it
-                    }
-                    val uri = Uri.parse("https://api.whatsapp.com/send?phone=$cleanDigits&text=${Uri.encode(message)}")
-                    val waIntent = listOf("com.whatsapp", "com.whatsapp.w4b")
-                        .map { pkg -> Intent(Intent.ACTION_VIEW, uri).setPackage(pkg) }
-                        .firstOrNull { it.resolveActivity(ctx.packageManager) != null }
-                        ?: Intent(Intent.ACTION_VIEW, uri)
+                    val cleanDigits = formatWhatsAppPhoneDigits(number)
+                    val waIntent = resolveWhatsAppSendIntent(ctx, cleanDigits, message)
+                        ?: return@ToolDefinition "WhatsApp is not installed on this device. Say 'send SMS' if you want me to send a text message instead."
                     launchOrNotify(ctx, waIntent, "WhatsApp $recipient")
                 },
             ),
@@ -730,5 +725,53 @@ class ToolRegistry {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
         nm.notify(actionLabel.hashCode(), notif)
+    }
+
+    companion object {
+        private val WHATSAPP_PACKAGES = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+        /**
+         * Normalizes contact numbers into international digit-only form (without '+')
+         * expected by WhatsApp's `whatsapp://send?phone=...` scheme.
+         */
+        fun formatWhatsAppPhoneDigits(rawNumber: String): String {
+            val cleaned = rawNumber.replace(Regex("[^0-9+]"), "")
+            return when {
+                cleaned.startsWith("+") -> cleaned.drop(1)
+                cleaned.length == 11 && cleaned.startsWith("0") -> "91${cleaned.drop(1)}"
+                cleaned.length == 10 -> "91$cleaned"
+                else -> cleaned
+            }
+        }
+
+        fun buildWhatsAppSendUri(phoneDigits: String, message: String): String {
+            val encodedPhone = java.net.URLEncoder.encode(phoneDigits, "UTF-8").replace("+", "%20")
+            val encodedMsg = java.net.URLEncoder.encode(message, "UTF-8").replace("+", "%20")
+            return "whatsapp://send?phone=$encodedPhone&text=$encodedMsg"
+        }
+
+        /**
+         * Builds an Intent that opens WhatsApp / WhatsApp Business directly, never falling
+         * back to an unscoped https:// URL that launches Chrome.
+         */
+        fun resolveWhatsAppSendIntent(ctx: Context, phoneDigits: String, message: String): Intent? {
+            val pm = ctx.packageManager
+            val nativeUri = Uri.parse(buildWhatsAppSendUri(phoneDigits, message))
+            for (pkg in WHATSAPP_PACKAGES) {
+                val candidate = Intent(Intent.ACTION_VIEW, nativeUri).setPackage(pkg)
+                if (candidate.resolveActivity(pm) != null) return candidate
+            }
+            val nativeSchemeOnly = Intent(Intent.ACTION_VIEW, nativeUri)
+            if (nativeSchemeOnly.resolveActivity(pm) != null) return nativeSchemeOnly
+
+            val httpsUri = Uri.parse("https://api.whatsapp.com/send?phone=${Uri.encode(phoneDigits)}&text=${Uri.encode(message)}")
+            for (pkg in WHATSAPP_PACKAGES) {
+                val candidate = Intent(Intent.ACTION_VIEW, httpsUri).setPackage(pkg)
+                if (candidate.resolveActivity(pm) != null) return candidate
+            }
+
+            val installedPkg = WHATSAPP_PACKAGES.firstOrNull { pm.getLaunchIntentForPackage(it) != null }
+            return installedPkg?.let { Intent(Intent.ACTION_VIEW, nativeUri).setPackage(it) }
+        }
     }
 }

@@ -139,12 +139,22 @@ object CallCoPilotManager {
         "Hey $caller, just missed your call — $reason."
 
     fun openWhatsAppDraft(context: Context, message: String, launchOrNotify: (Context, Intent, String) -> String): String {
-        val send = Intent(Intent.ACTION_SEND)
+        val pm = context.packageManager
+        val nativeUri = Uri.parse("whatsapp://send?text=${Uri.encode(message)}")
+        val waPkg = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg).resolveActivity(pm) != null ||
+                pm.getLaunchIntentForPackage(pkg) != null
+        } ?: return "WhatsApp is not installed on this device."
+        val direct = Intent(Intent.ACTION_SEND)
             .setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, message)
-            .setPackage("com.whatsapp")
-        val fallback = if (send.resolveActivity(context.packageManager) != null) send else Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/?text=${Uri.encode(message)}"))
-        return launchOrNotify(context, fallback, "Draft WhatsApp reply")
+            .setPackage(waPkg)
+        val intent = if (direct.resolveActivity(pm) != null) {
+            direct
+        } else {
+            Intent(Intent.ACTION_VIEW, nativeUri).setPackage(waPkg)
+        }
+        return launchOrNotify(context, intent, "Draft WhatsApp reply")
     }
 
     fun saveCallFollowUp(context: Context, note: String): String {

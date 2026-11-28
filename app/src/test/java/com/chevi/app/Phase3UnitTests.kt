@@ -304,4 +304,18 @@ class Phase3UnitTests {
         assertTrue(com.chevi.app.service.BudsService.isGenerationCurrent(expectedGen = 4L, currentGen = 4L))
         assertFalse(com.chevi.app.service.BudsService.isGenerationCurrent(expectedGen = 3L, currentGen = 4L))
     }
+
+    @Test
+    fun whatsappIntentHelpers_formatNumbersAndUseNativeScheme() {
+        assertEquals("919876543210", ToolRegistry.formatWhatsAppPhoneDigits("+91 98765-43210"))
+        assertEquals("919876543210", ToolRegistry.formatWhatsAppPhoneDigits("09876543210"))
+        assertEquals("919876543210", ToolRegistry.formatWhatsAppPhoneDigits("9876543210"))
+        assertEquals("14155551234", ToolRegistry.formatWhatsAppPhoneDigits("+1 (415) 555-1234"))
+
+        val uri = ToolRegistry.buildWhatsAppSendUri("919876543210", "Hey buddy!")
+        assertTrue(uri.startsWith("whatsapp://send?"))
+        assertTrue(uri.contains("phone=919876543210"))
+        assertTrue(uri.contains("text=Hey%20buddy%21"))
+        assertFalse(uri.contains("https://"))
+    }
 }
