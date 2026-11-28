@@ -151,6 +151,23 @@ class Phase3UnitTests {
         assertTrue(exact > partial)
         assertTrue(partial > 0)
         assertEquals(0, none)
+
+        assertEquals(
+            "warble muse on instagram: \"you know?",
+            LoomAccessibilityService.cleanTapQuery("Warble Muse on Instagram: \"You know? | [txt]"),
+        )
+        assertEquals(
+            "go to most recent message",
+            LoomAccessibilityService.cleanTapQuery("[tap] Go to most recent message"),
+        )
+        assertTrue(
+            LoomAccessibilityService.scoreNodeMatch(
+                "Warble Muse on Instagram | [txt]",
+                "Warble Muse on Instagram: \"You know whom to tag?\"",
+                "",
+                isClickable = true,
+            ) > 0,
+        )
     }
 
     @Test

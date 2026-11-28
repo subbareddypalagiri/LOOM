@@ -12,7 +12,7 @@ object ScreenControlTools {
         register(
             ToolDefinition(
                 name = "read_screen",
-                description = "Read visible interactive buttons, tabs, chats, and text fields on the current app screen so you know what to tap",
+                description = "Read visible interactive buttons, tabs, chats, links, and text fields on the current app screen. Note: pass plain text without [tap]/[txt]/[input] tags when calling tap_on_screen.",
                 properties = emptyList(),
                 executor = { ctx, _ ->
                     val svc = LoomAccessibilityService.instance
@@ -25,9 +25,9 @@ object ScreenControlTools {
         register(
             ToolDefinition(
                 name = "tap_on_screen",
-                description = "Tap a button, tab, video, message, contact, or camera shutter currently visible on screen by name or description",
+                description = "Tap a button, tab, link, video, message, contact, or camera shutter currently visible on screen by name or description",
                 properties = listOf(
-                    ToolProp("target", "string", "Visible text or button name (e.g. Reels, Messages, Search, Shutter, Send, Switch camera)"),
+                    ToolProp("target", "string", "Plain visible text, link, or button name without [tap]/[txt] tags (e.g. Reels, Send, instagram.com)"),
                 ),
                 executor = { ctx, a ->
                     val svc = LoomAccessibilityService.instance
@@ -40,7 +40,7 @@ object ScreenControlTools {
         register(
             ToolDefinition(
                 name = "scroll_screen",
-                description = "Scroll or swipe the current app screen (e.g. scroll Instagram reels/feed down, go up, or swipe left/right)",
+                description = "Scroll or swipe the current app screen once (down advances feed/newer chat, up shows older chat). Do not repeat scrolling back and forth if the screen stops changing.",
                 properties = listOf(
                     ToolProp("direction", "string", "One of: down, up, left, right (down advances reels/feeds)", required = false),
                 ),

@@ -9,12 +9,17 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.chevi.app.data.SettingsStore
 import com.chevi.app.diagnostics.CheviLogger
 import com.chevi.app.security.SecurityGuard
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 data class ScreenNodeInfo(
     val label: String,
@@ -63,8 +68,27 @@ class LoomAccessibilityService : AccessibilityService() {
         super.onDestroy()
     }
 
+    private fun getActiveWindowRoot(retryIfNull: Boolean = true): AccessibilityNodeInfo? {
+        fun snapshotRoot(): AccessibilityNodeInfo? {
+            rootInActiveWindow?.let { return it }
+            val appWin = windows?.firstOrNull {
+                it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null
+            } ?: windows?.firstOrNull {
+                it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null
+            }
+            return appWin?.root
+        }
+
+        snapshotRoot()?.let { return it }
+        if (retryIfNull && Looper.myLooper() != Looper.getMainLooper()) {
+            runCatching { Thread.sleep(160L) }
+            return snapshotRoot()
+        }
+        return null
+    }
+
     fun currentPackageName(): String =
-        rootInActiveWindow?.packageName?.toString().orEmpty()
+        getActiveWindowRoot(retryIfNull = false)?.packageName?.toString().orEmpty()
 
     fun isCameraOpen(): Boolean {
         val pkg = currentPackageName().lowercase()
@@ -73,10 +97,10 @@ class LoomAccessibilityService : AccessibilityService() {
 
     fun extractVisibleLabels(maxItems: Int = 40): List<String> {
         if (SettingsStore.get(this).current().privacyShieldEnabled) return emptyList()
-        val root = rootInActiveWindow ?: return emptyList()
+        val root = getActiveWindowRoot() ?: return emptyList()
         val pkg = root.packageName?.toString().orEmpty()
         if (isSensitiveFinancialScreen(pkg)) return emptyList()
-        val raw = collectInteractiveNodes(root, maxNodes = 120)
+        val raw = collectInteractiveNodes(root, maxNodes = 200)
             .map { it.label }
             .filter { it.isNotBlank() }
             .distinct()
@@ -89,34 +113,34 @@ class LoomAccessibilityService : AccessibilityService() {
         if (SettingsStore.get(this).current().privacyShieldEnabled) {
             return "Blocked: Privacy Shield is enabled."
         }
-        val root = rootInActiveWindow ?: return "No active screen visible right now."
+        val root = getActiveWindowRoot() ?: return "No active screen visible right now."
         val pkg = root.packageName?.toString().orEmpty()
         if (isSensitiveFinancialScreen(pkg)) {
             return "Screen ($pkg) is protected for banking/2FA/password safety."
         }
-        val lines = collectInteractiveNodes(root, maxNodes = 180)
+        val lines = collectInteractiveNodes(root, maxNodes = 240)
             .map { it.label.trim() }
             .filter { it.length >= 2 }
             .distinct()
             .take(maxItems)
         if (lines.isEmpty()) return "Screen (${pkg.substringAfterLast('.')}) has no readable text."
-        val joined = lines.joinToString(" • ").take(2400)
+        val joined = lines.joinToString(" • ").take(2800)
         if (SecurityGuard.containsSensitiveScreenContent(joined)) {
             return "Blocked: Sensitive PIN/OTP/password input detected on screen."
         }
         return "App: ${pkg.substringAfterLast('.')} | Content: ${SecurityGuard.redactSensitiveText(joined)}"
     }
 
-    fun readScreenSummary(maxItems: Int = 50): String {
+    fun readScreenSummary(maxItems: Int = 75): String {
         if (SettingsStore.get(this).current().privacyShieldEnabled) {
             return "Blocked: Privacy Shield is enabled."
         }
-        val root = rootInActiveWindow ?: return "No active screen window visible."
+        val root = getActiveWindowRoot() ?: return "No active screen window visible."
         val pkg = root.packageName?.toString().orEmpty()
         if (isSensitiveFinancialScreen(pkg)) {
             return "Screen ($pkg) is protected for banking/2FA/password safety."
         }
-        val items = collectInteractiveNodes(root, maxNodes = 120)
+        val items = collectInteractiveNodes(root, maxNodes = 240)
         if (items.isEmpty()) return "Screen ($pkg) has no readable labels."
         val combinedText = items.joinToString(" ") { it.label }
         if (SecurityGuard.containsSensitiveScreenContent(combinedText)) {
@@ -132,7 +156,7 @@ class LoomAccessibilityService : AccessibilityService() {
                     item.isClickable -> "[tap]"
                     else -> "[txt]"
                 }
-                "$tag ${SecurityGuard.redactSensitiveText(item.label).take(48)}"
+                "$tag ${SecurityGuard.redactSensitiveText(item.label).take(100)}"
             }
         return "App: ${pkg.substringAfterLast('.')} | Elements: $summary"
     }
@@ -141,12 +165,12 @@ class LoomAccessibilityService : AccessibilityService() {
         if (SettingsStore.get(this).current().privacyShieldEnabled) {
             return "Blocked: Privacy Shield is enabled."
         }
-        val root = rootInActiveWindow ?: return "No active window to tap."
+        val root = getActiveWindowRoot() ?: return "No active window to tap."
         val pkg = root.packageName?.toString().orEmpty()
         if (isSensitiveFinancialScreen(pkg)) {
             return "Blocked on sensitive banking/2FA/password screen for safety."
         }
-        val q = query.trim().lowercase()
+        val q = cleanTapQuery(query)
         if (q.isBlank()) return "Tell me what button or item to tap."
 
         if ("camera" in pkg.lowercase() && isShutterQuery(q)) {
@@ -157,7 +181,7 @@ class LoomAccessibilityService : AccessibilityService() {
             }
         }
 
-        val nodes = collectInteractiveNodes(root, maxNodes = 140)
+        val nodes = collectInteractiveNodes(root, maxNodes = 240)
         val best = nodes
             .mapNotNull { info ->
                 val score = scoreNodeMatch(q, info.label, info.viewId, info.isClickable)
@@ -165,7 +189,7 @@ class LoomAccessibilityService : AccessibilityService() {
             }
             .maxByOrNull { it.first }
             ?.second
-            ?: return "Could not find '$query' on screen right now."
+            ?: return "Could not find '$q' on screen right now."
 
         val clicked = clickNodeOrCoordinates(best)
         return if (clicked) {
@@ -236,32 +260,89 @@ class LoomAccessibilityService : AccessibilityService() {
         val h = dm.heightPixels.toFloat()
         val norm = direction.trim().lowercase()
 
-        val (x1, y1, x2, y2) = when {
-            norm in setOf("up", "previous", "prev", "top") ->
-                listOf(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.78f)
-            norm in setOf("left", "next_tab") ->
-                listOf(w * 0.84f, h * 0.5f, w * 0.16f, h * 0.5f)
-            norm in setOf("right", "prev_tab") ->
-                listOf(w * 0.16f, h * 0.5f, w * 0.84f, h * 0.5f)
-            else -> // "down", "next", "scroll", "reel" -> swipe upward to advance feed/reels
-                listOf(w * 0.5f, h * 0.78f, w * 0.5f, h * 0.24f)
+        val root = getActiveWindowRoot(retryIfNull = false)
+        val scrollContainer = if (root != null && norm !in setOf("left", "right", "next_tab", "prev_tab")) {
+            findBestScrollableNode(root)
+        } else {
+            null
         }
 
-        val ok = performSwipe(x1, y1, x2, y2, durationMs = 280L)
+        val ok = if (scrollContainer != null) {
+            val action = if (norm in setOf("up", "previous", "prev", "top")) {
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+            } else {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            }
+            val scrolledByAction = scrollContainer.performAction(action)
+            if (scrolledByAction) {
+                if (Looper.myLooper() != Looper.getMainLooper()) {
+                    runCatching { Thread.sleep(160L) }
+                }
+                true
+            } else {
+                val rect = Rect().also { scrollContainer.getBoundsInScreen(it) }
+                val sx = if (!rect.isEmpty) rect.exactCenterX() else w * 0.5f
+                val topY = if (!rect.isEmpty) rect.top + rect.height() * 0.25f else h * 0.30f
+                val botY = if (!rect.isEmpty) rect.top + rect.height() * 0.75f else h * 0.68f
+                val (y1, y2) = if (norm in setOf("up", "previous", "prev", "top")) topY to botY else botY to topY
+                performSwipe(sx, y1, sx, y2, durationMs = 260L, waitForCompletion = true)
+            }
+        } else {
+            val (x1, y1, x2, y2) = when {
+                norm in setOf("up", "previous", "prev", "top") ->
+                    listOf(w * 0.5f, h * 0.30f, w * 0.5f, h * 0.68f)
+                norm in setOf("left", "next_tab") ->
+                    listOf(w * 0.84f, h * 0.5f, w * 0.16f, h * 0.5f)
+                norm in setOf("right", "prev_tab") ->
+                    listOf(w * 0.16f, h * 0.5f, w * 0.84f, h * 0.5f)
+                else ->
+                    listOf(w * 0.5f, h * 0.68f, w * 0.5f, h * 0.28f)
+            }
+            performSwipe(x1, y1, x2, y2, durationMs = 260L, waitForCompletion = true)
+        }
         return if (ok) "Scrolled $norm" else "Scroll gesture could not run."
     }
 
+    private fun findBestScrollableNode(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 160) {
+            val n = queue.removeFirst()
+            visited++
+            if (!n.isVisibleToUser) continue
+            if (n.isScrollable) {
+                val rect = Rect().also { n.getBoundsInScreen(it) }
+                val area = rect.width().coerceAtLeast(0) * rect.height().coerceAtLeast(0)
+                if (area > bestArea) {
+                    best = n
+                    bestArea = area
+                }
+            }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return best
+    }
+
     fun typeText(text: String, fieldHint: String = "", submit: Boolean = false): String {
-        val root = rootInActiveWindow ?: return "No active window to type into."
+        val root = getActiveWindowRoot() ?: return "No active window to type into."
         val pkg = root.packageName?.toString().orEmpty()
         if (isSensitiveFinancialScreen(pkg)) {
             return "Blocked typing on sensitive banking/payment screen."
         }
-        val nodes = collectInteractiveNodes(root, maxNodes = 120)
+        val nodes = collectInteractiveNodes(root, maxNodes = 200)
         val hintLower = fieldHint.trim().lowercase()
-        val editTarget = nodes.firstOrNull {
-            it.isEditable && (hintLower.isBlank() || it.label.lowercase().contains(hintLower))
-        }?.node ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { !it.isPassword }
+        val editableMatches = nodes.filter {
+            it.isEditable && (hintLower.isBlank() || it.label.lowercase().contains(hintLower) || it.viewId.lowercase().contains(hintLower))
+        }
+        val editTarget = (
+            if (hintLower.isBlank()) editableMatches.maxByOrNull { it.bounds.bottom }
+            else editableMatches.firstOrNull()
+        )?.node ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { !it.isPassword }
             ?: return "No editable text box found on screen."
 
         val args = Bundle().apply {
@@ -272,8 +353,17 @@ class LoomAccessibilityService : AccessibilityService() {
         if (!ok) return "Could not enter text into input box."
 
         if (submit) {
-            val sendBtn = nodes.firstOrNull {
-                it.isClickable && it.label.lowercase() in setOf("send", "search", "go", "submit", "post")
+            // WhatsApp/chat apps swap Mic -> Send button ~100ms after text is inserted; re-scan fresh nodes!
+            if (Looper.myLooper() != Looper.getMainLooper()) {
+                runCatching { Thread.sleep(180L) }
+            }
+            val freshRoot = getActiveWindowRoot(retryIfNull = false) ?: root
+            val freshNodes = collectInteractiveNodes(freshRoot, maxNodes = 220)
+            val sendBtn = freshNodes.firstOrNull {
+                it.isClickable && (
+                    it.label.lowercase() in setOf("send", "search", "go", "submit", "post") ||
+                        it.viewId.lowercase() == "send"
+                    )
             }
             if (sendBtn != null) {
                 clickNodeOrCoordinates(sendBtn)
@@ -361,13 +451,42 @@ class LoomAccessibilityService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
-    private fun performSwipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+    private fun performSwipe(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long,
+        waitForCompletion: Boolean = false,
+    ): Boolean {
         val p = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
         }
         val stroke = GestureDescription.StrokeDescription(p, 0L, durationMs)
-        return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        if (!waitForCompletion || Looper.myLooper() == Looper.getMainLooper()) {
+            return dispatchGesture(gesture, null, null)
+        }
+        val latch = CountDownLatch(1)
+        val ok = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    latch.countDown()
+                }
+            },
+            Handler(Looper.getMainLooper()),
+        )
+        if (ok) {
+            runCatching { latch.await(durationMs + 450L, TimeUnit.MILLISECONDS) }
+            runCatching { Thread.sleep(140L) }
+        }
+        return ok
     }
 
     private fun isSensitiveFinancialScreen(pkg: String): Boolean =
@@ -482,18 +601,30 @@ class LoomAccessibilityService : AccessibilityService() {
             )
         }
 
+        fun cleanTapQuery(rawQuery: String): String {
+            var q = rawQuery.trim()
+            q = q.replace(Regex("\\|\\s*\\[(tap|txt|input)]\\s*$", RegexOption.IGNORE_CASE), "")
+            q = q.replace(Regex("^\\[(tap|txt|input)]\\s*", RegexOption.IGNORE_CASE), "")
+            q = q.substringBefore(" | [").trim()
+            return q.trim().lowercase()
+        }
+
         fun scoreNodeMatch(query: String, label: String, viewId: String, isClickable: Boolean): Int {
-            val q = query.trim().lowercase()
+            val q = cleanTapQuery(query)
             if (q.isBlank()) return 0
             val l = label.trim().lowercase()
             val v = viewId.trim().lowercase()
             var score = when {
                 l == q -> 100
-                l.startsWith(q) -> 80
-                l.contains(q) -> 60
+                l.startsWith(q) -> 85
+                l.contains(q) -> 65
+                q.length >= 8 && l.length >= 6 && q.contains(l) -> 55
                 v == q -> 55
                 v.contains(q) -> 40
-                else -> 0
+                else -> {
+                    val tokens = q.split(Regex("[^a-z0-9.]+")).filter { it.length >= 3 }
+                    if (tokens.size >= 2 && tokens.all { l.contains(it) || v.contains(it) }) 45 else 0
+                }
             }
             if (score > 0 && isClickable) score += 15
             return score
