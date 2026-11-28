@@ -1,0 +1,62 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer acoustic resonance ring (subtle champagne sheen) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,27 A27,27 0 1,1 53.99,27 Z"
+        android:strokeAlpha="0.28"
+        android:strokeColor="#E9C77B"
+        android:strokeWidth="1.8" />
+
+    <!-- Primary woven Loom thread arc (Champagne Gold -> Electric Aqua) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,54 C36,34 45,34 54,54 C63,74 72,74 78,54"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="78"
+                android:endY="54"
+                android:startX="30"
+                android:startY="54"
+                android:type="linear">
+                <item android:color="#FFF6DA96" android:offset="0.0" />
+                <item android:color="#FFE5BA66" android:offset="0.5" />
+                <item android:color="#FF5EEAD4" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Counter-woven Loom harmonic thread (Aqua -> Soft Pearl) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30,54 C36,74 45,74 54,54 C63,34 72,34 78,54"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="78"
+                android:endY="54"
+                android:startX="30"
+                android:startY="54"
+                android:type="linear">
+                <item android:color="#FF5EEAD4" android:offset="0.0" />
+                <item android:color="#FFA7F3D0" android:offset="0.5" />
+                <item android:color="#FFF6DA96" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Center luminous voice pillar -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,37 L54,37 A2.6,2.6 0 0,1 56.6,39.6 L56.6,68.4 A2.6,2.6 0 0,1 54,71 L54,71 A2.6,2.6 0 0,1 51.4,68.4 L51.4,39.6 A2.6,2.6 0 0,1 54,37 Z" />
+</vector>

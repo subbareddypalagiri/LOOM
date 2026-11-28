@@ -1,0 +1,299 @@
+package com.chevi.app
+
+import com.chevi.app.brain.AutoStepCommand
+import com.chevi.app.brain.AutonomousAgentRunner
+import com.chevi.app.brain.MeetingNotesHelper
+import com.chevi.app.brain.VisionEyeHelper
+import com.chevi.app.data.ExpenseEntry
+import com.chevi.app.data.FriendMemoryDb
+import com.chevi.app.phone.CallCoPilotManager
+import com.chevi.app.phone.CallSessionRecord
+import com.chevi.app.phone.LoomAccessibilityService
+import com.chevi.app.security.SecurityGuard
+import com.chevi.app.tools.AppAndDeviceTools
+import com.chevi.app.tools.BriefingHelper
+import com.chevi.app.tools.LauncherAppEntry
+import com.chevi.app.tools.NextGenTools
+import com.chevi.app.tools.ToolRegistry
+import com.chevi.app.tools.VoicePowerTools
+import com.chevi.app.trigger.ShakeStateMachine
+import com.chevi.app.trigger.WakeAndShakeEngine
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Phase3UnitTests {
+
+    @Test
+    fun toolRegistry_containsAllPhase3ToolsAndSafetyFlags() {
+        val registry = ToolRegistry()
+        val names = registry.allTools().map { it.name }.toSet()
+        val expected = setOf(
+            "remember_fact",
+            "recall_memories",
+            "log_mood_journal",
+            "get_weather",
+            "get_news",
+            "morning_briefing",
+            "study_quiz",
+            "set_context_profile",
+            "trigger_fake_call",
+            "set_emergency_contact",
+            "trigger_sos",
+            "change_voice",
+            "open_app",
+            "search_in_app",
+            "manage_tasks",
+            "device_volume_and_sound",
+            "camera_action",
+            "open_system_screen",
+            "clipboard_and_share",
+            "ring_my_phone",
+            "change_loom_setting",
+            "read_screen",
+            "tap_on_screen",
+            "scroll_screen",
+            "type_on_screen",
+            "system_navigation",
+            "smart_mode_routine",
+            "doomscroll_coach",
+            "price_detective",
+            "people_whisper",
+            "walk_with_me",
+            "screen_tldr",
+            "smart_clipboard",
+            "expense_tracker",
+            "habit_streak",
+            "park_spot",
+            "see_with_camera",
+            "autonomous_app_flow",
+            "babel_fish_mode",
+            "floating_hud",
+            "call_copilot",
+            "wake_triggers_config",
+            "privacy_shield",
+            "meeting_scribe",
+        )
+        assertTrue(names.containsAll(expected))
+        assertEquals(true, registry.get("trigger_sos")?.needsConfirmation)
+        assertEquals(false, registry.get("set_emergency_contact")?.needsConfirmation)
+        assertEquals(false, registry.get("morning_briefing")?.needsConfirmation)
+        assertEquals(false, registry.get("change_voice")?.needsConfirmation)
+
+        val waTool = registry.get("send_whatsapp")!!
+        assertFalse(waTool.shouldConfirm(JSONObject().put("recipient", "David").put("message", "placeholder")))
+        assertTrue(waTool.shouldConfirm(JSONObject().put("recipient", "David").put("message", "Ekkada unnav?")))
+    }
+
+    @Test
+    fun briefingWeatherParser_formatsCurrentAndDailySummary() {
+        val sampleJson = """
+            {
+              "current": {
+                "temperature_2m": 31.4,
+                "apparent_temperature": 33.8,
+                "relative_humidity_2m": 58,
+                "weather_code": 2
+              },
+              "daily": {
+                "temperature_2m_max": [34.2],
+                "temperature_2m_min": [23.6],
+                "precipitation_probability_max": [40]
+              }
+            }
+        """.trimIndent()
+        val formatted = BriefingHelper.parseOpenMeteoForecast("Hyderabad", sampleJson)
+        assertTrue(formatted.contains("Hyderabad weather: Partly cloudy, 31°C"))
+        assertTrue(formatted.contains("feels like 34°C"))
+        assertTrue(formatted.contains("humidity 58%"))
+        assertTrue(formatted.contains("rain chance 40%"))
+    }
+
+    @Test
+    fun briefingRssParser_extractsHeadlinesCleanly() {
+        val rss = """
+            <rss><channel>
+              <item><title>India wins thrilling T20 match - ESPNcricinfo</title></item>
+              <item><title>AI chip startup raises funding in Bengaluru - TechCrunch</title></item>
+              <item><title>Monsoon showers expected across Telangana - The Hindu</title></item>
+            </channel></rss>
+        """.trimIndent()
+        val headlines = BriefingHelper.parseRssHeadlinesXml(rss, maxItems = 2)
+        assertEquals(2, headlines.size)
+        assertEquals("India wins thrilling T20 match - ESPNcricinfo", headlines[0])
+        assertTrue(BriefingHelper.newsFeedUrlForTopic("cricket").contains("cricket"))
+    }
+
+    @Test
+    fun appLauncherMatcher_resolvesAliasesAndSearchUris() {
+        val apps = listOf(
+            LauncherAppEntry("WhatsApp", "com.whatsapp"),
+            LauncherAppEntry("Instagram", "com.instagram.android"),
+            LauncherAppEntry("YouTube", "com.google.android.youtube"),
+            LauncherAppEntry("Google Pay", "com.google.android.apps.nbu.paisa.user"),
+        )
+        assertEquals("com.instagram.android", AppAndDeviceTools.matchLauncherApp("insta", apps)?.packageName)
+        assertEquals("com.google.android.apps.nbu.paisa.user", AppAndDeviceTools.matchLauncherApp("gpay", apps)?.packageName)
+        assertEquals("com.whatsapp", AppAndDeviceTools.matchLauncherApp("wa", apps)?.packageName)
+
+        val (amzUrl, amzPkg) = AppAndDeviceTools.searchUriForApp("amazon", "wireless buds")
+        assertTrue(amzUrl.contains("amazon.in/s?k=wireless%20buds"))
+        assertEquals("in.amazon.mShop.android.shopping", amzPkg)
+    }
+
+    @Test
+    fun screenNodeMatcher_prioritizesExactClickableLabels() {
+        val exact = LoomAccessibilityService.scoreNodeMatch("Messages", "Messages", "msg_tab", isClickable = true)
+        val partial = LoomAccessibilityService.scoreNodeMatch("Messages", "Direct Messages", "other", isClickable = false)
+        val none = LoomAccessibilityService.scoreNodeMatch("Messages", "Camera", "cam_btn", isClickable = true)
+        assertTrue(exact > partial)
+        assertTrue(partial > 0)
+        assertEquals(0, none)
+    }
+
+    @Test
+    fun cameraMatcher_distinguishesFrontFlipFromUnrelatedSwitches() {
+        assertTrue(LoomAccessibilityService.isFrontCameraToggle("Switch camera", ""))
+        assertTrue(LoomAccessibilityService.isFrontCameraToggle("", "com.android.camera:id/camera_switch_btn"))
+        assertEquals(false, LoomAccessibilityService.isFrontCameraToggle("Switch to 1080p", "res_switch"))
+        assertEquals(false, LoomAccessibilityService.isFrontCameraToggle("Settings", "btn_settings"))
+        assertTrue(LoomAccessibilityService.isCameraShutterNode("Shutter", ""))
+        assertEquals(false, LoomAccessibilityService.isCameraShutterNode("Night mode", ""))
+    }
+
+    @Test
+    fun shutterCooldown_preventsDuplicateBurstShots() {
+        assertTrue(LoomAccessibilityService.canAcceptShutterTap(0L, 1_000L))
+        assertFalse(LoomAccessibilityService.canAcceptShutterTap(1_000L, 2_200L))
+        assertTrue(LoomAccessibilityService.canAcceptShutterTap(1_000L, 5_000L))
+        assertTrue(LoomAccessibilityService.isShutterQuery("Shutter"))
+        assertTrue(LoomAccessibilityService.isShutterQuery("take photo"))
+        assertFalse(LoomAccessibilityService.isShutterQuery("Portrait"))
+    }
+
+    @Test
+    fun nextGenHelpers_extractProductAndTrackFeedPackages() {
+        val screenLines = listOf(
+            "Back",
+            "₹1,499",
+            "boAt Nirvana Zenith Pro ANC Earbuds",
+            "Add to cart",
+            "Share",
+        )
+        assertEquals("boAt Nirvana Zenith Pro ANC Earbuds", NextGenTools.extractBestProductCandidate(screenLines))
+        assertTrue(LoomAccessibilityService.isShortFeedPackage("com.instagram.android"))
+        assertFalse(LoomAccessibilityService.isShortFeedPackage("com.whatsapp"))
+
+        LoomAccessibilityService.resetFeedHabit()
+        LoomAccessibilityService.recordFeedWindow("com.instagram.android", nowMs = 1_000L)
+        LoomAccessibilityService.recordFeedScroll("com.instagram.android", nowMs = 61_000L)
+        val snap = LoomAccessibilityService.getFeedHabitSnapshot(nowMs = 181_000L)
+        assertEquals("Instagram", snap.appName)
+        assertEquals(3L, snap.minutes)
+        assertEquals(1, snap.scrollCount)
+        LoomAccessibilityService.resetFeedHabit()
+    }
+
+    @Test
+    fun voicePowerHelpers_maskSensitiveClipboardSummarizeExpensesAndTrackStreaks() {
+        assertTrue(VoicePowerTools.looksSensitivePinOrCard("4829"))
+        assertTrue(VoicePowerTools.looksSensitivePinOrCard("4532-1234-5678-9010"))
+        assertFalse(VoicePowerTools.looksSensitivePinOrCard("Madhapur Metro Station Pillar 12"))
+
+        val sampleExpenses = listOf(
+            ExpenseEntry(1L, 250.0, "food", "Biryani", "Rahul", 1000L),
+            ExpenseEntry(2L, 80.0, "travel", "Metro", "", 2000L),
+            ExpenseEntry(3L, 120.0, "food", "Coffee", "", 3000L),
+        )
+        val summary = VoicePowerTools.summarizeExpenses("today", sampleExpenses)
+        assertTrue(summary.contains("₹450"))
+        assertTrue(summary.contains("food: ₹370"))
+
+        assertEquals(1, FriendMemoryDb.computeNextStreak("", "2026-11-28", "2026-11-27", 0))
+        assertEquals(6, FriendMemoryDb.computeNextStreak("2026-11-27", "2026-11-28", "2026-11-27", 5))
+        assertEquals(5, FriendMemoryDb.computeNextStreak("2026-11-28", "2026-11-28", "2026-11-27", 5))
+        assertEquals(1, FriendMemoryDb.computeNextStreak("2026-11-25", "2026-11-28", "2026-11-27", 5))
+    }
+
+    @Test
+    fun flagshipSuperpowers_parseVisionAutoPilotWakeShakeAndCallCoPilot() {
+        val visionJson = VisionEyeHelper.buildVisionRequestJson("What bike warning light is this?", "AAAA")
+        val inlineMime = visionJson.getJSONArray("contents").getJSONObject(0)
+            .getJSONArray("parts").getJSONObject(1).getJSONObject("inlineData").getString("mimeType")
+        assertEquals("image/jpeg", inlineMime)
+        val parsedReply = VisionEyeHelper.extractVisionAnswer(
+            """{"candidates":[{"content":{"parts":[{"text":"Engine check indicator light."}]}}]}""",
+        )
+        assertEquals("Engine check indicator light.", parsedReply)
+
+        assertEquals(AutoStepCommand.Tap("Search"), AutonomousAgentRunner.parseStepCommand("TAP: Search"))
+        assertEquals(
+            AutoStepCommand.Type("Search bar", "chicken biryani", true),
+            AutonomousAgentRunner.parseStepCommand("TYPE: Search bar|||chicken biryani|||true"),
+        )
+        assertTrue(AutonomousAgentRunner.isIrreversibleActionLabel("Proceed to Pay ₹420"))
+        assertFalse(AutonomousAgentRunner.isIrreversibleActionLabel("View Cart"))
+
+        val wakeMatch = WakeAndShakeEngine.parseWakePhraseCommand("Hey Loom open Instagram reels")
+        assertEquals("hey loom", wakeMatch?.first)
+        assertEquals("open instagram reels", wakeMatch?.second)
+        assertEquals("hey room", WakeAndShakeEngine.parseWakePhraseCommand("hey room play music")?.first)
+
+        val shake = ShakeStateMachine()
+        assertFalse(shake.onAccelerometerSample(0f, 30f, 0f, 1000L))
+        assertTrue(shake.onAccelerometerSample(0f, 30f, 0f, 1300L))
+        assertFalse(shake.onAccelerometerSample(0f, 30f, 0f, 1700L)) // cooldown active
+
+        val missed = CallSessionRecord("Ravi", "missed", 1000L, 2000L, 0L)
+        assertTrue(CallCoPilotManager.buildPostCallEarbudPrompt(missed).contains("missed a call from Ravi"))
+        assertTrue(CallCoPilotManager.buildMissedCallReplyDraft("Ravi").contains("Hey Ravi"))
+    }
+
+    @Test
+    fun securityGuard_blocksSensitiveAppsAndRedactsSecrets() {
+        assertTrue(SecurityGuard.isSensitiveAppPackage("com.phonepe.app"))
+        assertTrue(SecurityGuard.isSensitiveAppPackage("com.x8bit.bitwarden"))
+        assertTrue(SecurityGuard.isSensitiveAppPackage("com.google.android.apps.authenticator2"))
+        assertFalse(SecurityGuard.isSensitiveAppPackage("com.instagram.android"))
+
+        assertTrue(SecurityGuard.containsSensitiveScreenContent("Enter UPI PIN to authorize"))
+        assertFalse(SecurityGuard.containsSensitiveScreenContent("Instagram Reels Feed"))
+
+        val redacted = SecurityGuard.redactSensitiveText(
+            "Key AIzaSyDUMMYKEY1234567890ABCD and OTP is 482910 and card 4532 1234 5678 9010",
+        )
+        assertFalse(redacted.contains("AIzaSyDUMMYKEY1234567890ABCD"))
+        assertFalse(redacted.contains("482910"))
+        assertFalse(redacted.contains("9010"))
+        assertTrue(redacted.contains("[API_KEY_REDACTED]"))
+        assertTrue(redacted.contains("[SECRET_REDACTED]"))
+        assertTrue(redacted.contains("[CARD_REDACTED]"))
+
+        assertTrue(SecurityGuard.shouldRequireStrictConfirmation("trigger_sos", strictGuardEnabled = true))
+        assertTrue(SecurityGuard.shouldRequireStrictConfirmation("send_whatsapp", strictGuardEnabled = true))
+        assertFalse(SecurityGuard.shouldRequireStrictConfirmation("open_app", strictGuardEnabled = true))
+
+        assertTrue(CallCoPilotManager.isExternalCallAudioMode(android.media.AudioManager.MODE_IN_CALL, loomHoldsCommAudio = true))
+        assertTrue(CallCoPilotManager.isExternalCallAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION, loomHoldsCommAudio = false))
+        assertFalse(CallCoPilotManager.isExternalCallAudioMode(android.media.AudioManager.MODE_IN_COMMUNICATION, loomHoldsCommAudio = true))
+        assertFalse(CallCoPilotManager.isExternalCallAudioMode(android.media.AudioManager.MODE_NORMAL, loomHoldsCommAudio = false))
+
+        val audioReq = MeetingNotesHelper.buildAudioSummaryRequestJson("V0FW")
+        assertEquals(
+            "audio/wav",
+            audioReq.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+                .getJSONObject(1).getJSONObject("inlineData").getString("mimeType"),
+        )
+        val rawNotes = """
+            Discussed Q4 release timeline and API limits.
+            [TASK]: Share staging APK with team by 5 PM
+            [TASK]: Verify WhatsApp call quiet guard
+        """.trimIndent()
+        val parsedTasks = MeetingNotesHelper.parseTasksFromSummary(rawNotes)
+        assertEquals(2, parsedTasks.size)
+        assertEquals("Share staging APK with team by 5 PM", parsedTasks[0])
+        assertEquals("Discussed Q4 release timeline and API limits.", MeetingNotesHelper.stripTaskMarkersForSpeech(rawNotes))
+    }
+}
