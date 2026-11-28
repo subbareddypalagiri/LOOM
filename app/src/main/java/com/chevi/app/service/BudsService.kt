@@ -31,6 +31,7 @@ import com.chevi.app.brain.MeetingNotesHelper
 import com.chevi.app.brain.OpenAiCompatibleClient
 import com.chevi.app.brain.PendingConfirmation
 import com.chevi.app.brain.RoutingLlmClient
+import com.chevi.app.data.CheviSettings
 import com.chevi.app.data.LlmProvider
 import com.chevi.app.data.MemoryStore
 import com.chevi.app.data.SettingsStore
@@ -58,6 +59,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +69,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import java.util.concurrent.Executors
 
 enum class VoicePhase {
     STOPPED,
@@ -107,6 +110,7 @@ data class ServiceUiState(
  */
 class BudsService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val playbackDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
 
     private lateinit var settingsStore: SettingsStore
     private lateinit var usageTracker: UsageTracker
@@ -127,6 +131,13 @@ class BudsService : Service() {
     private var foregroundStarted = false
     private var activeTurnJob: Job? = null
     private var neuralSpeechJob: Job? = null
+    private var pendingReconnectJob: Job? = null
+
+    @Volatile
+    private var liveSessionGeneration: Long = 0L
+
+    @Volatile
+    private var neuralSpeechGeneration: Long = 0L
     private var pendingConfirmation: PendingConfirmation? = null
     private var audioDeviceCb: AudioDeviceCallback? = null
     private var audioModeListener: Any? = null
@@ -135,6 +146,7 @@ class BudsService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         settingsStore = SettingsStore.get(this)
         usageTracker = UsageTracker.get(this)
         memoryStore = MemoryStore(maxMessages = 20)
@@ -351,9 +363,7 @@ class BudsService : Service() {
                 }
             }
             ACTION_RECONNECT_LIVE -> {
-                if (_uiState.value.liveCallActive) {
-                    startLiveCall(initialPrompt = "You just switched to your new voice. Say a super short 1-sentence cheerful hi to confirm how you sound now.")
-                }
+                scheduleLiveVoiceReconnect()
             }
             ACTION_REFRESH_FEATURES -> {
                 applySuperpowerSettings()
@@ -386,6 +396,7 @@ class BudsService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        pendingReconnectJob?.cancel()
         cancelActiveTurn()
         unregisterAudioModeObserver()
         audioDeviceCb?.let { audioRouter.unregisterDeviceCallback(it) }
@@ -397,6 +408,8 @@ class BudsService : Service() {
         if (::speechInput.isInitialized) speechInput.destroy()
         if (::speechOutput.isInitialized) speechOutput.shutdown()
         serviceScope.cancel()
+        playbackDispatcher.close()
+        if (activeInstance === this) activeInstance = null
         updateState {
             it.copy(
                 running = false,
@@ -453,10 +466,44 @@ class BudsService : Service() {
         startListeningTurn(settings.preferredSpeechLang, settings.preferBluetoothMic, isFollowUp = false)
     }
 
+    private suspend fun resolveLiveModel(settings: CheviSettings): Result<String> {
+        val saved = settings.liveModelName.trim()
+        if (saved.isNotBlank()) return Result.success(saved)
+        return when (val check = GeminiLlmClient.fetchAvailableModels(settings.debugApiKey)) {
+            is GeminiLlmClient.ModelCheckResult.Connected -> {
+                val picked = check.liveModels.firstOrNull().orEmpty()
+                if (picked.isNotBlank()) {
+                    settingsStore.update { it.copy(liveModelName = picked) }
+                    Result.success(picked)
+                } else {
+                    Result.failure(IllegalStateException("No Gemini Live audio model available for this API key"))
+                }
+            }
+            is GeminiLlmClient.ModelCheckResult.Failed -> Result.failure(IllegalStateException(check.reason))
+        }
+    }
+
+    private fun scheduleLiveVoiceReconnect() {
+        if (!_uiState.value.liveCallActive) return
+        pendingReconnectJob?.cancel()
+        pendingReconnectJob = serviceScope.launch {
+            delay(240L)
+            if (_uiState.value.liveCallActive) {
+                val voice = settingsStore.current().liveVoiceName
+                startLiveCall(
+                    initialPrompt = "You just switched to the $voice voice. Say a super short 1-sentence cheerful hi confirming your new voice.",
+                )
+            }
+        }
+    }
+
     private fun startLiveCall(initialPrompt: String? = null) {
+        pendingReconnectJob?.cancel()
+        pendingReconnectJob = null
         stopNeuralSpeech()
         if (::wakeAndShake.isInitialized) wakeAndShake.setWakePhrasePaused(true)
         activeTurnJob?.cancel()
+        val myGen = ++liveSessionGeneration
         val settings = settingsStore.current()
         if (settings.debugApiKey.replace(Regex("\\s+"), "").isBlank()) {
             speakError("Please enter your Gemini API key in Settings first.", CheviLanguage.ENGLISH)
@@ -481,28 +528,19 @@ class BudsService : Service() {
             }
             refreshNotification()
 
-            var liveModel = settings.liveModelName.trim()
-            if (liveModel.isBlank()) {
-                when (val check = GeminiLlmClient.fetchAvailableModels(settings.debugApiKey)) {
-                    is GeminiLlmClient.ModelCheckResult.Connected -> {
-                        liveModel = check.liveModels.firstOrNull() ?: ""
-                        if (liveModel.isNotBlank()) {
-                            settingsStore.update { it.copy(liveModelName = liveModel) }
-                        }
-                    }
-                    is GeminiLlmClient.ModelCheckResult.Failed -> {
-                        stopLiveCall(error = check.reason)
-                        return@launch
-                    }
-                }
-            }
-            if (liveModel.isBlank()) {
-                liveModel = "gemini-3.8-live"
-                CheviLogger.w("BudsService", "No bidiGenerateContent model listed; trying default $liveModel")
+            val liveModelRes = resolveLiveModel(settings)
+            if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@launch
+            val liveModel = liveModelRes.getOrElse { err ->
+                stopLiveCall(error = err.message ?: "Live model unavailable")
+                return@launch
             }
 
+            val alreadyHoldingBt = audioRouter.isHoldingCommAudio()
             val btRouted = audioRouter.beginVoiceInput(settings.preferBluetoothMic)
-            if (btRouted) delay(450L)
+            if (btRouted && !alreadyHoldingBt) {
+                delay(450L)
+                if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@launch
+            }
             liveAudioEngine.setMuted(false)
             liveAudioEngine.startPlayback(useVoiceCommAttributes = btRouted)
 
@@ -520,13 +558,14 @@ class BudsService : Service() {
                 tools = toolRegistry.toAnthropicToolsJson(),
             ) { ev ->
                 serviceScope.launch {
+                    if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@launch
                     when (ev) {
                         is LiveServerEvent.SetupComplete -> {
-                            CheviLogger.i("BudsService", "Gemini Live call connected ($liveModel)")
+                            CheviLogger.i("BudsService", "Gemini Live call connected ($liveModel, voice=${settings.liveVoiceName})")
                             updateState { it.copy(partialUserText = "Live Call Active — Speak anytime") }
                             refreshNotification()
                             val greetPrompt = if (!initialPrompt.isNullOrBlank()) {
-                                "The user just asked: \"$initialPrompt\". Use any needed tool right away and answer warmly."
+                                initialPrompt
                             } else if (settings.userName.isNotBlank()) {
                                 "Say a super short 1-sentence lively greeting to ${settings.userName} and ask how they're doing."
                             } else {
@@ -536,9 +575,21 @@ class BudsService : Service() {
                             liveAudioEngine.startCapture(
                                 scope = serviceScope,
                                 useVoiceCommSource = btRouted,
-                                onPcmChunk16k = { pcm -> geminiLiveClient.sendPcm16k(pcm) },
-                                onRms = { rms -> updateState { it.copy(micRmsDb = rms) } },
-                                onError = { err -> stopLiveCall(error = err) },
+                                onPcmChunk16k = { pcm ->
+                                    if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                        geminiLiveClient.sendPcm16k(pcm)
+                                    }
+                                },
+                                onRms = { rms ->
+                                    if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                        updateState { it.copy(micRmsDb = rms) }
+                                    }
+                                },
+                                onError = { err ->
+                                    if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                        stopLiveCall(error = err)
+                                    }
+                                },
                             )
                         }
 
@@ -547,7 +598,11 @@ class BudsService : Service() {
                                 loggedFirstAudio = true
                                 CheviLogger.i("BudsService", "Receiving 24kHz Gemini Live audio (${ev.pcmBytes.size} bytes)")
                             }
-                            liveAudioEngine.writePlaybackPcm(ev.pcmBytes)
+                            withContext(playbackDispatcher) {
+                                if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                    liveAudioEngine.writePlaybackPcm(ev.pcmBytes)
+                                }
+                            }
                         }
 
                         is LiveServerEvent.Interrupted -> {
@@ -613,7 +668,9 @@ class BudsService : Service() {
                                         lastLiveToolResult = res
                                     }
                                 }
-                                geminiLiveClient.sendToolResponse(ev.id, ev.name, result)
+                                if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                    geminiLiveClient.sendToolResponse(ev.id, ev.name, result)
+                                }
                             }
                         }
 
@@ -629,6 +686,9 @@ class BudsService : Service() {
     }
 
     private fun stopLiveCall(error: String? = null) {
+        pendingReconnectJob?.cancel()
+        pendingReconnectJob = null
+        liveSessionGeneration++
         geminiLiveClient.close()
         liveAudioEngine.stopAll()
         audioRouter.endVoiceInputAndRestoreMedia()
@@ -1135,6 +1195,7 @@ class BudsService : Service() {
     }
 
     private fun stopNeuralSpeech() {
+        neuralSpeechGeneration++
         neuralSpeechJob?.cancel()
         neuralSpeechJob = null
         neuralSpeechClient.close()
@@ -1164,12 +1225,12 @@ class BudsService : Service() {
         }
 
         stopNeuralSpeech()
-        val liveModel = s.liveModelName.trim().ifBlank { "gemini-3.8-live" }
+        val speechGen = ++neuralSpeechGeneration
         var gotAudio = false
         var finished = false
 
         fun completeOnce(fallbackToTts: Boolean) {
-            if (finished) return
+            if (finished || !isGenerationCurrent(speechGen, neuralSpeechGeneration)) return
             finished = true
             neuralSpeechJob?.cancel()
             neuralSpeechJob = null
@@ -1179,46 +1240,63 @@ class BudsService : Service() {
                 speechOutput.speakImmediate(cleaned, fallbackLang, onDone)
             } else {
                 serviceScope.launch {
-                    delay(450L)
-                    if (!_uiState.value.liveCallActive) liveAudioEngine.stopPlayback()
+                    // Wait for all queued 24kHz chunks to finish writing on playbackDispatcher before closing AudioTrack.
+                    withContext(playbackDispatcher) { }
+                    delay(280L)
+                    if (isGenerationCurrent(speechGen, neuralSpeechGeneration) && !_uiState.value.liveCallActive) {
+                        liveAudioEngine.stopPlayback()
+                    }
                     onDone?.invoke()
                 }
             }
         }
 
-        liveAudioEngine.startPlayback(useVoiceCommAttributes = false)
         neuralSpeechJob = serviceScope.launch {
+            val liveModelRes = resolveLiveModel(s)
+            if (!isGenerationCurrent(speechGen, neuralSpeechGeneration)) return@launch
+            val liveModel = liveModelRes.getOrElse {
+                completeOnce(fallbackToTts = true)
+                return@launch
+            }
+
+            liveAudioEngine.startPlayback(useVoiceCommAttributes = false)
+            neuralSpeechClient.connect(
+                apiKey = s.debugApiKey,
+                model = liveModel,
+                voiceName = s.liveVoiceName,
+                systemPrompt = "You are Loom's voice narrator. Speak ONLY the exact message the user provides, naturally and warmly, without adding extra greetings or commentary.",
+                tools = org.json.JSONArray(),
+            ) { ev ->
+                serviceScope.launch {
+                    if (!isGenerationCurrent(speechGen, neuralSpeechGeneration)) return@launch
+                    when (ev) {
+                        is LiveServerEvent.SetupComplete -> {
+                            neuralSpeechClient.sendClientText("Speak this naturally in one short take: $cleaned")
+                        }
+                        is LiveServerEvent.AudioOut24k -> {
+                            gotAudio = true
+                            val pcm = ev.pcmBytes
+                            withContext(playbackDispatcher) {
+                                if (isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
+                                    liveAudioEngine.writePlaybackPcm(pcm)
+                                }
+                            }
+                        }
+                        is LiveServerEvent.TurnComplete -> {
+                            completeOnce(fallbackToTts = !gotAudio)
+                        }
+                        is LiveServerEvent.ClosedOrError -> {
+                            if (!finished) completeOnce(fallbackToTts = !gotAudio)
+                        }
+                        else -> {}
+                    }
+                }
+            }
+
             delay(12_000L)
-            if (!finished) {
+            if (!finished && isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
                 CheviLogger.w("BudsService", "Neural one-shot voice timed out")
                 completeOnce(fallbackToTts = !gotAudio)
-            }
-        }
-
-        neuralSpeechClient.connect(
-            apiKey = s.debugApiKey,
-            model = liveModel,
-            voiceName = s.liveVoiceName,
-            systemPrompt = "You are Loom's voice narrator. Speak ONLY the exact message the user provides, naturally and warmly, without adding extra greetings or commentary.",
-            tools = org.json.JSONArray(),
-        ) { ev ->
-            serviceScope.launch {
-                when (ev) {
-                    is LiveServerEvent.SetupComplete -> {
-                        neuralSpeechClient.sendClientText("Speak this naturally in one short take: $cleaned")
-                    }
-                    is LiveServerEvent.AudioOut24k -> {
-                        gotAudio = true
-                        liveAudioEngine.writePlaybackPcm(ev.pcmBytes)
-                    }
-                    is LiveServerEvent.TurnComplete -> {
-                        completeOnce(fallbackToTts = !gotAudio)
-                    }
-                    is LiveServerEvent.ClosedOrError -> {
-                        if (!finished) completeOnce(fallbackToTts = !gotAudio)
-                    }
-                    else -> {}
-                }
             }
         }
     }
@@ -1241,6 +1319,9 @@ class BudsService : Service() {
     }
 
     private fun cancelActiveTurn() {
+        pendingReconnectJob?.cancel()
+        pendingReconnectJob = null
+        liveSessionGeneration++
         stopNeuralSpeech()
         if (::wakeAndShake.isInitialized) wakeAndShake.setWakePhrasePaused(true)
         activeTurnJob?.cancel()
@@ -1403,11 +1484,25 @@ class BudsService : Service() {
         const val EXTRA_SOURCE = "trigger_source"
         const val EXTRA_TEXT = "prompt_text"
 
+        @Volatile
+        private var activeInstance: BudsService? = null
+
         private val _uiState = MutableStateFlow(ServiceUiState())
         val uiState: StateFlow<ServiceUiState> = _uiState.asStateFlow()
 
+        fun isGenerationCurrent(expectedGen: Long, currentGen: Long): Boolean = expectedGen == currentGen
+
         private fun updateState(transform: (ServiceUiState) -> ServiceUiState) {
             _uiState.value = transform(_uiState.value)
+        }
+
+        private fun dispatchInProcessOrService(context: Context, action: String, directBlock: (BudsService) -> Unit) {
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch { directBlock(running) }
+            } else {
+                startInternal(context, action, null)
+            }
         }
 
         fun startService(context: Context) {
@@ -1419,13 +1514,21 @@ class BudsService : Service() {
         }
 
         fun toggleLiveMute(context: Context) {
-            val intent = Intent(context, BudsService::class.java).setAction(ACTION_TOGGLE_MUTE)
-            runCatching { context.startService(intent) }
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    val nextMuted = !_uiState.value.liveCallMuted
+                    running.liveAudioEngine.setMuted(nextMuted)
+                    updateState { it.copy(liveCallMuted = nextMuted) }
+                    running.refreshNotification()
+                }
+            } else {
+                runCatching { context.startService(Intent(context, BudsService::class.java).setAction(ACTION_TOGGLE_MUTE)) }
+            }
         }
 
         fun endLiveCall(context: Context) {
-            val intent = Intent(context, BudsService::class.java).setAction(ACTION_END_CALL)
-            runCatching { context.startService(intent) }
+            dispatchInProcessOrService(context, ACTION_END_CALL) { it.stopLiveCall() }
         }
 
         fun startLiveCallMode(context: Context) {
@@ -1443,19 +1546,28 @@ class BudsService : Service() {
         }
 
         fun clearChat(context: Context) {
-            val intent = Intent(context, BudsService::class.java).setAction(ACTION_CLEAR_CHAT)
-            try {
-                context.startService(intent)
-            } catch (_: Exception) {
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    running.memoryStore.clear()
+                    updateState { it.copy(chatHistory = emptyList(), lastUserText = "", lastAssistantText = "", lastError = "") }
+                }
+            } else {
+                runCatching { context.startService(Intent(context, BudsService::class.java).setAction(ACTION_CLEAR_CHAT)) }
             }
         }
 
         fun announceInEarbuds(context: Context, text: String) {
             if (!_uiState.value.running) return
-            val intent = Intent(context, BudsService::class.java)
-                .setAction(ACTION_ANNOUNCE)
-                .putExtra(EXTRA_TEXT, text)
-            runCatching { context.startService(intent) }
+            val clean = text.trim()
+            if (clean.isEmpty()) return
+            dispatchInProcessOrService(context, ACTION_ANNOUNCE) { svc ->
+                if (_uiState.value.liveCallActive) {
+                    svc.geminiLiveClient.sendClientText("Announce this briefly to the user right now: $clean")
+                } else if (_uiState.value.phase == VoicePhase.IDLE && !CallCoPilotManager.isExternalCallActive(svc, loomHoldsCommAudio = false)) {
+                    svc.speakNeuralOrFallback(clean, CheviLanguage.ENGLISH)
+                }
+            }
         }
 
         fun previewNeuralVoice(context: Context) {
@@ -1464,49 +1576,71 @@ class BudsService : Service() {
 
         fun reconnectLiveForNewVoice(context: Context) {
             if (_uiState.value.liveCallActive) {
-                runCatching {
-                    context.startService(Intent(context, BudsService::class.java).setAction(ACTION_RECONNECT_LIVE))
+                dispatchInProcessOrService(context, ACTION_RECONNECT_LIVE) { svc ->
+                    svc.scheduleLiveVoiceReconnect()
                 }
             }
         }
 
         fun refreshSuperpowers(context: Context) {
             if (_uiState.value.running) {
-                runCatching {
-                    context.startService(Intent(context, BudsService::class.java).setAction(ACTION_REFRESH_FEATURES))
+                dispatchInProcessOrService(context, ACTION_REFRESH_FEATURES) { svc ->
+                    svc.applySuperpowerSettings()
                 }
             }
         }
 
         fun sendLiveInstruction(context: Context, instruction: String) {
             if (_uiState.value.liveCallActive) {
-                runCatching {
-                    context.startService(
-                        Intent(context, BudsService::class.java)
-                            .setAction(ACTION_SEND_LIVE_INSTRUCTION)
-                            .putExtra(EXTRA_TEXT, instruction),
-                    )
+                val msg = instruction.trim()
+                if (msg.isEmpty()) return
+                val running = activeInstance
+                if (running != null) {
+                    running.serviceScope.launch {
+                        if (_uiState.value.liveCallActive) running.geminiLiveClient.sendClientText(msg)
+                    }
+                } else {
+                    runCatching {
+                        context.startService(
+                            Intent(context, BudsService::class.java)
+                                .setAction(ACTION_SEND_LIVE_INSTRUCTION)
+                                .putExtra(EXTRA_TEXT, msg),
+                        )
+                    }
                 }
             }
         }
 
         fun speakTranslatedAloud(context: Context, phrase: String, targetLang: String) {
-            runCatching {
-                context.startService(
-                    Intent(context, BudsService::class.java)
-                        .setAction(ACTION_SPEAK_TRANSLATION)
-                        .putExtra(EXTRA_TEXT, phrase)
-                        .putExtra(EXTRA_SOURCE, targetLang),
-                )
+            val clean = phrase.trim()
+            if (clean.isEmpty()) return
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    val lc = targetLang.lowercase()
+                    val lang = when {
+                        "te" in lc -> CheviLanguage.TELUGU
+                        "hi" in lc -> CheviLanguage.HINDI
+                        else -> CheviLanguage.ENGLISH
+                    }
+                    running.speechOutput.speakImmediate(clean, lang) {}
+                }
+            } else {
+                runCatching {
+                    context.startService(
+                        Intent(context, BudsService::class.java)
+                            .setAction(ACTION_SPEAK_TRANSLATION)
+                            .putExtra(EXTRA_TEXT, clean)
+                            .putExtra(EXTRA_SOURCE, targetLang),
+                    )
+                }
             }
         }
 
         fun notifyExternalCallChanged(context: Context) {
             if (_uiState.value.running) {
-                runCatching {
-                    context.startService(
-                        Intent(context, BudsService::class.java).setAction(ACTION_EXTERNAL_CALL_CHANGED),
-                    )
+                dispatchInProcessOrService(context, ACTION_EXTERNAL_CALL_CHANGED) { svc ->
+                    svc.handleExternalCallStateSync()
                 }
             }
         }
@@ -1516,8 +1650,15 @@ class BudsService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, BudsService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            val running = activeInstance
+            if (running != null) {
+                running.serviceScope.launch {
+                    running.cancelActiveTurn()
+                    running.stopSelf()
+                }
+            } else {
+                runCatching { context.startService(Intent(context, BudsService::class.java).setAction(ACTION_STOP)) }
+            }
         }
 
         private fun startInternal(context: Context, action: String?, source: String?) {

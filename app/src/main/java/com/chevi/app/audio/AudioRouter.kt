@@ -92,6 +92,10 @@ class AudioRouter(context: Context) {
             CheviLogger.i("AudioRouter", "Using phone mic (preferBt=$preferBluetoothMic, buds=${isEarbudsConnected()})")
             return false
         }
+        if (isHoldingCommAudio()) {
+            CheviLogger.i("AudioRouter", "Reusing active Bluetooth communication audio route")
+            return true
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val candidates = audioManager.availableCommunicationDevices

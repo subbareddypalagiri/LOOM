@@ -198,8 +198,11 @@ class GeminiLiveClient {
         tools: JSONArray,
         onEvent: (LiveServerEvent) -> Unit,
     ) {
-        close()
+        val prevSocket = activeSocket
+        activeSocket = null
         setupConfirmed = false
+        runCatching { prevSocket?.close(1000, "Reconnecting live session") }
+
         val cleanKey = apiKey.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) {
             onEvent(LiveServerEvent.ClosedOrError("Gemini API key is empty", isError = true))
@@ -215,6 +218,7 @@ class GeminiLiveClient {
             req,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (!shouldDispatchSocketEvent(activeSocket === webSocket)) return
                     CheviLogger.i("GeminiLive", "WebSocket connected; sending setup ($model, voice=$voiceName)")
                     val setupJson = GeminiLiveProtocol.buildSetupJson(
                         model = model,
@@ -226,10 +230,12 @@ class GeminiLiveClient {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (!shouldDispatchSocketEvent(activeSocket === webSocket)) return
                     handleIncomingText(text, onEvent)
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (!shouldDispatchSocketEvent(activeSocket === webSocket)) return
                     handleIncomingText(bytes.utf8(), onEvent)
                 }
 
@@ -239,19 +245,23 @@ class GeminiLiveClient {
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    CheviLogger.i("GeminiLive", "WebSocket closed code=$code reason=$reason")
-                    if (activeSocket === webSocket) activeSocket = null
+                    val isCurrent = activeSocket === webSocket
+                    if (isCurrent) activeSocket = null
+                    CheviLogger.i("GeminiLive", "WebSocket closed code=$code reason=$reason current=$isCurrent")
+                    if (!shouldDispatchSocketEvent(isCurrent)) return
                     val isErr = code != 1000
                     val msg = reason.ifBlank { if (isErr) "Session closed ($code)" else "Call ended" }
                     onEvent(LiveServerEvent.ClosedOrError(msg, isError = isErr))
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    val isCurrent = activeSocket === webSocket
+                    if (isCurrent) activeSocket = null
                     val code = response?.code
                     val errBody = runCatching { response?.body?.string()?.take(180) }.getOrNull()
                     val detail = errBody?.takeIf { it.isNotBlank() } ?: (t.message ?: "Connection failed")
-                    CheviLogger.e("GeminiLive", "WebSocket failure (http=$code): $detail", t)
-                    if (activeSocket === webSocket) activeSocket = null
+                    CheviLogger.e("GeminiLive", "WebSocket failure (http=$code, current=$isCurrent): $detail", t)
+                    if (!shouldDispatchSocketEvent(isCurrent)) return
                     onEvent(LiveServerEvent.ClosedOrError(detail, isError = true))
                 }
             },
@@ -312,6 +322,8 @@ class GeminiLiveClient {
     companion object {
         private const val LIVE_WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+
+        fun shouldDispatchSocketEvent(isCurrentSocket: Boolean): Boolean = isCurrentSocket
 
         val NEURAL_VOICES = listOf(
             "Puck" to "Puck (Lively buddy)",

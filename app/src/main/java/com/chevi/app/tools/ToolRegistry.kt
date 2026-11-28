@@ -239,7 +239,7 @@ class ToolRegistry {
                 ),
                 executor = { ctx, a ->
                     if (!NotificationCache.isListenerEnabled(ctx)) {
-                        return@ToolDefinition "permission_needed: Notification Access is off. Open Chevi Diagnostics and enable Notification Access to read WhatsApp and SMS messages."
+                        return@ToolDefinition "permission_needed: Notification Access is off. Open Loom Settings and enable Notification Access to read WhatsApp and SMS messages."
                     }
                     val filter = a.optString("filter", "all")
                     val limit = a.optInt("limit", 5)

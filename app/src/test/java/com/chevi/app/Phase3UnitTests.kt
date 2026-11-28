@@ -296,4 +296,12 @@ class Phase3UnitTests {
         assertEquals("Share staging APK with team by 5 PM", parsedTasks[0])
         assertEquals("Discussed Q4 release timeline and API limits.", MeetingNotesHelper.stripTaskMarkersForSpeech(rawNotes))
     }
+
+    @Test
+    fun liveSessionGuards_ignoreSupersededSocketsAndStaleGenerations() {
+        assertTrue(com.chevi.app.brain.GeminiLiveClient.shouldDispatchSocketEvent(isCurrentSocket = true))
+        assertFalse(com.chevi.app.brain.GeminiLiveClient.shouldDispatchSocketEvent(isCurrentSocket = false))
+        assertTrue(com.chevi.app.service.BudsService.isGenerationCurrent(expectedGen = 4L, currentGen = 4L))
+        assertFalse(com.chevi.app.service.BudsService.isGenerationCurrent(expectedGen = 3L, currentGen = 4L))
+    }
 }

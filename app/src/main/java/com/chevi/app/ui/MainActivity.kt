@@ -1219,7 +1219,10 @@ private fun SettingsTab(
                                 pair.forEach { lm ->
                                     FilterChip(
                                         selected = settings.liveModelName == lm,
-                                        onClick = { onUpdate { it.copy(liveModelName = lm) } },
+                                        onClick = {
+                                            onUpdate { it.copy(liveModelName = lm) }
+                                            BudsService.reconnectLiveForNewVoice(ctx)
+                                        },
                                         label = { Text(lm, fontSize = 10.sp, maxLines = 1) },
                                         colors = loomChipColors(),
                                         modifier = Modifier.weight(1f),
@@ -1243,7 +1246,10 @@ private fun SettingsTab(
                             pair.forEach { (voiceId, voiceLabel) ->
                                 FilterChip(
                                     selected = settings.liveVoiceName == voiceId,
-                                    onClick = { onUpdate { it.copy(liveVoiceName = voiceId) } },
+                                    onClick = {
+                                        onUpdate { it.copy(liveVoiceName = voiceId) }
+                                        BudsService.reconnectLiveForNewVoice(ctx)
+                                    },
                                     label = { Text(voiceLabel, fontSize = 11.sp, maxLines = 1) },
                                     colors = loomChipColors(),
                                     modifier = Modifier.weight(1f),
