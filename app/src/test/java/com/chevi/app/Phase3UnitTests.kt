@@ -353,6 +353,7 @@ class Phase3UnitTests {
         assertTrue(reg.get("learn_start_course") != null)
         assertTrue(reg.get("teach_on_board") != null)
         assertTrue(reg.get("learn_quiz") != null)
+        assertTrue(reg.get("learn_deep_module") != null)
         assertTrue(reg.get("learn_progress") != null)
 
         val chapters = com.chevi.app.learn.LearnAnythingParser.parseChapterList(
@@ -470,5 +471,24 @@ class Phase3UnitTests {
         assertEquals(1, quiz.size)
         assertEquals(1, quiz[0].correctIndex)
         assertEquals(4, quiz[0].options.size)
+
+        // Deep Learn full-hour chapter breakdown & parser
+        val javaCh1Subs = com.chevi.app.learn.MasterDeepLearnCatalog.buildSubModules(
+            courseTitle = "Java Programming",
+            chapter = javaMaster.chapters.first(),
+        )
+        assertTrue(javaCh1Subs.size >= 6)
+        assertTrue(javaCh1Subs.sumOf { it.estimatedMinutes } >= 45)
+        val parsedDeepDetail = com.chevi.app.learn.LearnAnythingParser.parseDeepLearnDetail(
+            rawJson = """{"title":"JVM Architecture","why_it_matters":"Runs bytecode everywhere.","full_explanation":"ClassLoader loads bytecode, Memory stores frames/heap, Execution Engine runs instructions.","rules":[{"term":"ClassLoader","detail":"Loading, Linking, Initialization."}],"examples":[{"label":"Run Hello","code":"java Hello","output":"Hi","trace":"JVM invokes main()"}],"common_mistakes":["Passing .class extension to java"],"interview_qa":[{"q":"Why is Java WORA?","a":"Because bytecode runs on any OS JVM."}],"sketch":{"kind":"FLOW_PIPELINE","boxes":[{"label":"ClassLoader"},{"label":"Memory"},{"label":"JIT"}]}}""",
+            subModule = javaCh1Subs[4],
+            courseTitle = "Java Programming",
+            chapterTitle = javaMaster.chapters.first().title,
+        )
+        assertTrue(parsedDeepDetail != null)
+        assertEquals(1, parsedDeepDetail?.rules?.size)
+        assertEquals(1, parsedDeepDetail?.examples?.size)
+        assertEquals(1, parsedDeepDetail?.interviewQa?.size)
+        assertEquals("ai", parsedDeepDetail?.source)
     }
 }

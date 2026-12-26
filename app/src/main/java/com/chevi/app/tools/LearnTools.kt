@@ -95,6 +95,29 @@ object LearnTools {
 
         register(
             ToolDefinition(
+                name = "learn_deep_module",
+                description = "Open Loom's full 45-65 min Deep Learn Chapter Masterclass (every single sub-lesson, rule, code trace, mistake & interview Q&A) for a specific chapter and optional sub-lesson index.",
+                properties = listOf(
+                    ToolProp("chapter_number", "integer", "Chapter number to open in Deep Learn mode", required = false),
+                    ToolProp("sub_lesson_index", "integer", "0-based sub-lesson index inside the chapter", required = false),
+                ),
+                executor = { ctx, a ->
+                    val store = LearnStore.get(ctx)
+                    val cur = store.state.value
+                    val chNum = a.optInt("chapter_number", cur.currentChapterNumber).coerceAtLeast(1)
+                    store.openDeepLearnChapter(chNum, autoStartFirst = true)
+                    if (a.has("sub_lesson_index")) {
+                        store.selectDeepLearnSubModule(a.optInt("sub_lesson_index", 0))
+                    }
+                    val dl = store.state.value.deepLearn
+                    val activeSub = dl.subModules.getOrNull(dl.activeSubModuleIndex)
+                    "Opened Deep Learn Masterclass for Chapter ${dl.chapterNumber}: '${dl.chapterTitle}' (~${dl.totalMinutes} min across ${dl.subModules.size} full sub-lessons). Active: '${activeSub?.title ?: "Lesson 1"}' (~${activeSub?.estimatedMinutes ?: 8}m). Teach this exact sub-lesson patiently and thoroughly in ${cur.preferredLanguage} with zero skipped details."
+                },
+            ),
+        )
+
+        register(
+            ToolDefinition(
                 name = "learn_quiz",
                 description = "Populate and open the interactive Blackboard Quiz Lab with concept and code-trace MCQs for the current chapter.",
                 properties = listOf(

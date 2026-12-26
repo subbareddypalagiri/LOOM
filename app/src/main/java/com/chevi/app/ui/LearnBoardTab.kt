@@ -77,6 +77,8 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -146,6 +148,7 @@ import com.chevi.app.learn.LearnChapter
 import com.chevi.app.learn.LearnQuizQuestion
 import com.chevi.app.learn.LearnScreen
 import com.chevi.app.learn.LearnStore
+import com.chevi.app.learn.MasterDeepLearnCatalog
 import com.chevi.app.learn.MasterSyllabusCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -171,12 +174,12 @@ fun LearnBoardTab(
 
     val activeScreen = state.activeScreen
     LaunchedEffect(activeScreen) {
-        onFullscreenChange(activeScreen == LearnScreen.BLACKBOARD)
+        onFullscreenChange(activeScreen == LearnScreen.BLACKBOARD || activeScreen == LearnScreen.DEEP_LEARN)
     }
     DisposableEffect(Unit) {
         onDispose { onFullscreenChange(false) }
     }
-    BackHandler(enabled = activeScreen == LearnScreen.BLACKBOARD) {
+    BackHandler(enabled = activeScreen == LearnScreen.BLACKBOARD || activeScreen == LearnScreen.DEEP_LEARN) {
         learnStore.setActiveScreen(LearnScreen.SYLLABUS)
     }
 
@@ -202,6 +205,7 @@ fun LearnBoardTab(
                     onStartLiveCall = onStartLiveCall,
                     onOpenNotes = { showNotepadSheet = true },
                     onOpenBlackboard = { learnStore.setActiveScreen(LearnScreen.BLACKBOARD) },
+                    onOpenDeepLearnChapter = { chNum -> learnStore.openDeepLearnChapter(chNum) },
                     onRunPromptAndOpenBoard = { prompt ->
                         learnStore.markLessonTurnActive()
                         learnStore.setActiveScreen(LearnScreen.BLACKBOARD)
@@ -249,6 +253,9 @@ fun LearnBoardTab(
                     onQuizMe = {
                         learnStore.openQuizPanel()
                     },
+                    onOpenDeepLearn = {
+                        learnStore.openDeepLearnChapter(state.currentChapterNumber)
+                    },
                     onSelectDeepStep = { idx -> learnStore.setActiveDeepStep(idx) },
                     onGenerateDeepSteps = { learnStore.generateDeepExplanationAsync() },
                     onAskDeepStepVoice = { step ->
@@ -273,6 +280,34 @@ fun LearnBoardTab(
                         )
                     },
                     onZoomDiagram = { zoomDiagram = true },
+                )
+            }
+
+            LearnScreen.DEEP_LEARN -> {
+                DeepLearnMasterclassScreen(
+                    state = state,
+                    deepLearn = state.deepLearn,
+                    onBackToSyllabus = { learnStore.setActiveScreen(LearnScreen.SYLLABUS) },
+                    onOpenBlackboard = { learnStore.setActiveScreen(LearnScreen.BLACKBOARD) },
+                    onSelectSubModule = { idx -> learnStore.selectDeepLearnSubModule(idx) },
+                    onRegenerateSubModule = { idx ->
+                        learnStore.generateDeepLearnDetailAsync(state.deepLearn.chapterNumber, idx, forceRefresh = true)
+                    },
+                    onMarkDoneAndNext = { idx -> learnStore.markDeepLearnSubComplete(idx, advanceNext = true) },
+                    onTeachSubOnBuds = { sub ->
+                        learnStore.markLessonTurnActive()
+                        onRunPrompt(
+                            "DEEP LEARN VOICE LECTURE (${state.preferredLanguage}): Teach Sub-lesson ${sub.index + 1}/${state.deepLearn.subModules.size} '${sub.title}' (approx ${sub.estimatedMinutes} min depth) of Chapter ${state.deepLearn.chapterNumber} ('${state.deepLearn.chapterTitle}') in ${state.courseTitle}. Focus areas: ${sub.focusAreas}. Explain EVERY detail patiently like a great professor — do NOT skip or rush through brief summaries!",
+                        )
+                    },
+                    onNextChapterDeepLearn = {
+                        val nextNum = state.chapters
+                            .firstOrNull { it.number > state.deepLearn.chapterNumber }?.number
+                        if (nextNum != null) {
+                            learnStore.openDeepLearnChapter(nextNum)
+                        }
+                    },
+                    onOpenQuiz = { learnStore.openQuizPanel() },
                 )
             }
         }
@@ -345,6 +380,7 @@ private fun SubjectsSyllabusScreen(
     onStartLiveCall: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenBlackboard: () -> Unit,
+    onOpenDeepLearnChapter: (Int) -> Unit,
     onRunPromptAndOpenBoard: (String) -> Unit,
 ) {
     var subjectInput by remember(state.courseTitle) { mutableStateOf(state.courseTitle) }
@@ -757,15 +793,26 @@ private fun SubjectsSyllabusScreen(
             }
 
             items(state.chapters, key = { it.number }) { ch ->
+                val deepPreview = remember(state.courseTitle, ch, state.completedDeepSubKeys) {
+                    MasterDeepLearnCatalog.buildSubModules(state.courseTitle.ifBlank { "Core Subject" }, ch, state.completedDeepSubKeys)
+                }
+                val deepMins = remember(deepPreview) { deepPreview.sumOf { it.estimatedMinutes } }
+                val deepDone = remember(deepPreview) { deepPreview.count { it.completed } }
                 ChapterRoadmapRow(
                     chapter = ch,
                     isCurrent = ch.number == state.currentChapterNumber,
                     isLast = ch.number == state.chapters.last().number,
+                    deepTotalMinutes = deepMins,
+                    deepLessonCount = deepPreview.size,
+                    deepDoneCount = deepDone,
                     onClick = {
                         learnStore.selectChapter(ch.number, openBlackboard = true)
                         onRunPromptAndOpenBoard(
                             "Teach Chapter ${ch.number}: ${ch.title} (${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board like an expert mentor who explains with true depth and visual sketches (do NOT rush through superficial bullet points!). Provide clear board_points, analogy, live_example + expected_output + walkthrough, diagram_flow, sketch_json, deep_steps (4 step-by-step interactive sketch phases), and quiz_json (3-4 concept/trace MCQs).",
                         )
+                    },
+                    onDeepLearnClick = {
+                        onOpenDeepLearnChapter(ch.number)
                     },
                 )
             }
@@ -786,7 +833,11 @@ private fun ChapterRoadmapRow(
     chapter: LearnChapter,
     isCurrent: Boolean,
     isLast: Boolean,
+    deepTotalMinutes: Int,
+    deepLessonCount: Int,
+    deepDoneCount: Int,
     onClick: () -> Unit,
+    onDeepLearnClick: () -> Unit,
 ) {
     val inf = rememberInfiniteTransition(label = "ch_pulse")
     val pulseAlpha by inf.animateFloat(
@@ -942,6 +993,62 @@ private fun ChapterRoadmapRow(
                             }
                         }
                     }
+
+                    // Duration + Deep Learn Masterclass CTA on EVERY chapter row
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp),
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = LoomPalette.Aqua.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .pressScale()
+                                .clickable { onDeepLearnClick() },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.School,
+                                    contentDescription = "Deep Learn Chapter ${chapter.number}",
+                                    tint = LoomPalette.Aqua,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "Deep Learn",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LoomPalette.Aqua,
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = LoomPalette.GoldMuted,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = if (deepDoneCount > 0) {
+                                    "~${deepTotalMinutes}m · $deepDoneCount/$deepLessonCount"
+                                } else {
+                                    "~${deepTotalMinutes}m · $deepLessonCount parts"
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (deepDoneCount > 0) LoomPalette.Emerald else LoomPalette.GoldMuted,
+                            )
+                        }
+                    }
                 }
                 Icon(
                     Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -966,6 +1073,7 @@ private fun ClassroomBlackboardScreen(
     onExplainAgain: () -> Unit,
     onMoreExample: () -> Unit,
     onQuizMe: () -> Unit,
+    onOpenDeepLearn: () -> Unit,
     onSelectDeepStep: (Int) -> Unit,
     onGenerateDeepSteps: () -> Unit,
     onAskDeepStepVoice: (DeepStep) -> Unit,
@@ -1170,6 +1278,14 @@ private fun ClassroomBlackboardScreen(
                                 Icons.Rounded.FormatSize,
                                 contentDescription = "Resize board text",
                                 tint = LoomPalette.ChalkText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = onMoreExample, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.Code,
+                                contentDescription = "More live example",
+                                tint = LoomPalette.Aqua,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -1634,7 +1750,7 @@ private fun ClassroomBlackboardScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     DockIconAction(Icons.Rounded.Replay, "Explain", LoomPalette.ChalkText, onClick = onExplainAgain)
-                    DockIconAction(Icons.Rounded.Code, "Example", LoomPalette.Aqua, onClick = onMoreExample)
+                    DockIconAction(Icons.Rounded.School, "Deep Learn", LoomPalette.Aqua, onClick = onOpenDeepLearn)
                     DockIconAction(Icons.Rounded.Quiz, "Quiz", LoomPalette.GoldBright, onClick = onQuizMe)
                     DockIconAction(
                         icon = Icons.Rounded.EditNote,

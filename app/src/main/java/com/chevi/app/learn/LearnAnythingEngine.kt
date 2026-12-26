@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit
 enum class LearnScreen {
     SYLLABUS,
     BLACKBOARD,
+    DEEP_LEARN,
 }
 
 enum class BoardBlockKind {
@@ -120,6 +121,51 @@ data class LearnQuizQuestion(
     val explanation: String,
 )
 
+data class DeepLearnSubModule(
+    val index: Int,
+    val title: String,
+    val estimatedMinutes: Int,
+    val focusAreas: String,
+    val completed: Boolean = false,
+)
+
+data class DeepLearnRule(
+    val term: String,
+    val detail: String,
+)
+
+data class DeepLearnExample(
+    val label: String,
+    val code: String,
+    val output: String,
+    val trace: String,
+)
+
+data class DeepLearnDetail(
+    val subModuleIndex: Int,
+    val title: String,
+    val estimatedMinutes: Int,
+    val whyItMatters: String,
+    val fullExplanation: String,
+    val rules: List<DeepLearnRule> = emptyList(),
+    val examples: List<DeepLearnExample> = emptyList(),
+    val commonMistakes: List<String> = emptyList(),
+    val interviewQa: List<Pair<String, String>> = emptyList(),
+    val sketch: ChalkSketchSpec = ChalkSketchSpec(),
+    val source: String = "starter",
+)
+
+data class DeepLearnChapterState(
+    val chapterNumber: Int = 1,
+    val chapterTitle: String = "",
+    val totalMinutes: Int = 55,
+    val subModules: List<DeepLearnSubModule> = emptyList(),
+    val activeSubModuleIndex: Int = 0,
+    val detailsByIndex: Map<Int, DeepLearnDetail> = emptyMap(),
+    val loadingSubModuleIndex: Int? = null,
+    val error: String = "",
+)
+
 data class MasterSyllabusTemplate(
     val id: String,
     val displayTitle: String,
@@ -152,6 +198,8 @@ data class LearnBoardState(
     val quizSelectedAnswers: Map<Int, Int> = emptyMap(),
     val isGeneratingQuiz: Boolean = false,
     val isQuizOpen: Boolean = false,
+    val deepLearn: DeepLearnChapterState = DeepLearnChapterState(),
+    val completedDeepSubKeys: Set<String> = emptySet(),
     val diagramImagePath: String = "",
     val diagramImageUrl: String = "",
     val diagramCaption: String = "",
@@ -885,6 +933,91 @@ object LearnAnythingParser {
         }
     }
 
+    fun parseDeepLearnDetail(
+        rawJson: String,
+        subModule: DeepLearnSubModule,
+        courseTitle: String,
+        chapterTitle: String,
+    ): DeepLearnDetail? {
+        val trimmed = stripJsonFence(rawJson)
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val obj = JSONObject(trimmed)
+            val why = obj.optString("why_it_matters", obj.optString("why", "")).trim()
+            val fullExp = obj.optString("full_explanation", obj.optString("explanation", "")).trim()
+            if (why.isBlank() && fullExp.isBlank()) return@runCatching null
+
+            val rulesArr = obj.optJSONArray("rules") ?: obj.optJSONArray("key_details") ?: JSONArray()
+            val rules = (0 until rulesArr.length()).mapNotNull { i ->
+                when (val el = rulesArr.get(i)) {
+                    is JSONObject -> {
+                        val term = el.optString("term", el.optString("title", el.optString("keyword", ""))).trim()
+                        val det = el.optString("detail", el.optString("meaning", el.optString("explanation", ""))).trim()
+                        if (term.isBlank() && det.isBlank()) null else DeepLearnRule(term.ifBlank { "Rule ${i + 1}" }, det)
+                    }
+                    else -> {
+                        val s = el.toString().trim()
+                        if (s.isBlank()) null
+                        else {
+                            val parts = s.split(":", limit = 2)
+                            if (parts.size == 2) DeepLearnRule(parts[0].trim(), parts[1].trim())
+                            else DeepLearnRule("Detail ${i + 1}", s)
+                        }
+                    }
+                }
+            }
+
+            val exArr = obj.optJSONArray("examples") ?: JSONArray()
+            val examples = (0 until exArr.length()).mapNotNull { i ->
+                val e = exArr.optJSONObject(i) ?: return@mapNotNull null
+                val code = e.optString("code", "").trim()
+                val trace = e.optString("trace", e.optString("walkthrough", "")).trim()
+                if (code.isBlank() && trace.isBlank()) null
+                else DeepLearnExample(
+                    label = e.optString("label", "Example ${i + 1}").trim(),
+                    code = code,
+                    output = e.optString("output", "").trim(),
+                    trace = trace,
+                )
+            }
+
+            val mistakesArr = obj.optJSONArray("common_mistakes") ?: obj.optJSONArray("pitfalls") ?: JSONArray()
+            val mistakes = (0 until mistakesArr.length()).mapNotNull { i ->
+                mistakesArr.optString(i).trim().takeIf { it.isNotBlank() }
+            }
+
+            val qaArr = obj.optJSONArray("interview_qa") ?: obj.optJSONArray("qa") ?: JSONArray()
+            val qas = (0 until qaArr.length()).mapNotNull { i ->
+                val qObj = qaArr.optJSONObject(i) ?: return@mapNotNull null
+                val q = qObj.optString("q", qObj.optString("question", "")).trim()
+                val a = qObj.optString("a", qObj.optString("answer", "")).trim()
+                if (q.isBlank() || a.isBlank()) null else q to a
+            }
+
+            val sketchObj = obj.optJSONObject("sketch")
+            val sketchSpec = if (sketchObj != null) {
+                parseSketchObject(sketchObj, subModule.title)
+                    ?: buildSmartSketchForTopic("$courseTitle $chapterTitle ${subModule.title}", subModule.focusAreas, subModule.title)
+            } else {
+                buildSmartSketchForTopic("$courseTitle $chapterTitle ${subModule.title}", subModule.focusAreas, subModule.title)
+            }
+
+            DeepLearnDetail(
+                subModuleIndex = subModule.index,
+                title = obj.optString("title", subModule.title).trim().ifBlank { subModule.title },
+                estimatedMinutes = subModule.estimatedMinutes,
+                whyItMatters = why,
+                fullExplanation = fullExp,
+                rules = rules,
+                examples = examples,
+                commonMistakes = mistakes,
+                interviewQa = qas,
+                sketch = sketchSpec,
+                source = "ai",
+            )
+        }.getOrNull()
+    }
+
     fun stripJsonFence(raw: String): String {
         var s = raw.trim()
         if (s.startsWith("```")) {
@@ -1301,6 +1434,182 @@ object MasterDeepSketchFactory {
 }
 
 /**
+ * Full 45–65 minute chapter breakdown into ordered micro-lessons so no chapter
+ * is ever compressed into a shallow 10-minute summary.
+ */
+object MasterDeepLearnCatalog {
+    fun buildSubModules(
+        courseTitle: String,
+        chapter: LearnChapter,
+        completedKeys: Set<String> = emptySet(),
+    ): List<DeepLearnSubModule> {
+        val raw = when {
+            courseTitle.contains("java", ignoreCase = true) && !courseTitle.contains("javascript", ignoreCase = true) ->
+                javaChapterModules(chapter.number, chapter)
+            else -> genericMasterModules(courseTitle, chapter)
+        }
+        return raw.mapIndexed { idx, spec ->
+            val key = subKey(courseTitle, chapter.number, idx)
+            spec.copy(
+                index = idx,
+                completed = key in completedKeys,
+            )
+        }
+    }
+
+    fun subKey(courseTitle: String, chapterNumber: Int, subIndex: Int): String =
+        "${courseTitle.trim().lowercase()}|ch$chapterNumber|sub$subIndex"
+
+    private fun m(title: String, mins: Int, focus: String) =
+        DeepLearnSubModule(index = 0, title = title, estimatedMinutes = mins, focusAreas = focus)
+
+    private fun javaChapterModules(num: Int, ch: LearnChapter): List<DeepLearnSubModule> = when (num) {
+        1 -> listOf(
+            m("1. Why Java? History & Real-World Usage", 6, "Platform independence (WORA), Enterprise/Android/Backend, Java editions (SE/EE/ME)"),
+            m("2. Setting Up JDK & Writing Your First .java File", 7, "File naming rule, class declaration, javac & java CLI commands, package basics"),
+            m("3. Compilation Pipeline: .java → Bytecode (.class)", 8, "javac compiler phases, syntax checking, bytecode format, why not direct machine code"),
+            m("4. JDK vs JRE vs JVM Deep Comparison", 9, "Exact tools inside JDK, libraries in JRE, runtime responsibilities of JVM"),
+            m("5. Inside JVM Architecture", 12, "ClassLoader (Loading/Linking/Init), Memory Areas (Method/Heap/Stack/PC), JIT & Garbage Collector"),
+            m("6. Decoding public static void main(String[] args)", 8, "Every single keyword decoded, valid overload signatures, command line arguments"),
+            m("7. Common Setup Errors, Comments & Practice Lab", 8, "ClassNotFoundException, NoSuchMethodError, single/multi/javadoc comments, 3 mini exercises"),
+        )
+        2 -> listOf(
+            m("1. How Variables Work in Stack Memory", 7, "Declaration vs initialization, naming rules, scope, uninitialized local variable error"),
+            m("2. All 8 Primitive Data Types & Exact Byte Sizes", 10, "byte, short, int, long, float, double, char (Unicode), boolean + ranges & defaults"),
+            m("3. Literals, Number Systems & Suffixes", 7, "Binary/Hex/Octal, underscore separators, L/F/D suffixes, scientific notation"),
+            m("4. Implicit Widening vs Explicit Narrowing Casting", 9, "Safe promotion, manual cast syntax, overflow/wraparound & precision loss"),
+            m("5. Wrapper Classes, Autoboxing & Unboxing", 9, "Integer/Double/Boolean, Integer Cache (-128..127), NullPointerException trap"),
+            m("6. var Inference, Constants (final) & Practice", 8, "Local var rules, final immutability, interview trick questions & dry-run trace"),
+        )
+        3 -> listOf(
+            m("1. Arithmetic, Unary & Compound Assignment", 8, "Integer vs float division, modulo sign rule, ++x vs x++ trace"),
+            m("2. Relational & Logical Short-Circuit Operators", 8, "&& vs &, || vs |, short-circuit safety with null checks"),
+            m("3. Bitwise & Shift Operators Deep Dive", 10, "AND/OR/XOR/NOT, <<, >>, >>>, even/odd & bitmask tricks"),
+            m("4. Ternary, instanceof & Assignment Chaining", 6, "Nested ternary readability, pattern matching instanceof"),
+            m("5. Operator Precedence, Associativity & Traps", 10, "Full precedence table, left-to-right evaluation, expression dry runs"),
+        )
+        4 -> listOf(
+            m("1. Console Output & Formatting (printf)", 7, "print vs println vs printf format specifiers, escape sequences"),
+            m("2. Scanner Input & The nextLine() Buffer Trap", 8, "Reading int/double/String safely, closing resources, BufferedReader contrast"),
+            m("3. if, else-if Ladders & Nested Conditions", 9, "Branch flowcharts, dangling-else trap, clean guard clauses"),
+            m("4. Classic switch vs Modern Switch Expressions", 10, "Fall-through bug, break, arrow syntax (->), yield, enum/String switches"),
+            m("5. Real-World Menu & Validation Practice Lab", 10, "ATM/Calculator branching trace, boundary conditions & interview Qs"),
+        )
+        5 -> listOf(
+            m("1. Anatomy of for Loops & Dry-Run Tracing", 8, "Init, condition, body, update, infinite loops, multiple loop vars"),
+            m("2. while vs do-while & Entry/Exit Checks", 7, "Menu retries, unknown iteration counts, off-by-one bugs"),
+            m("3. Enhanced for-each & Its Limitations", 6, "Clean read-only iteration, why modifying index/elements fails"),
+            m("4. Nested Loops & Pattern Logic", 12, "Row/column thinking, star/number patterns, O(n²) cost"),
+            m("5. break, continue & Labeled Jumps", 8, "Skipping iterations, breaking nested loops cleanly"),
+            m("6. Classic Loop Problems & Dry-Run Quiz", 9, "Prime check, digit reverse, Fibonacci, GCD edge cases"),
+        )
+        6 -> listOf(
+            m("1. Why Methods? Signatures & Clean Decomposition", 7, "Return types, parameters vs arguments, pass-by-value truth in Java"),
+            m("2. Method Overloading & Compile-Time Resolution", 9, "Parameter count/type/order, widening vs boxing vs varargs priority"),
+            m("3. Varargs & Helper Utility Methods", 6, "Syntax rules, array backing, ambiguity pitfalls"),
+            m("4. JVM Call Stack & Frame Lifecycle", 10, "Push/pop frames, local variable isolation, StackOverflowError"),
+            m("5. Recursion Mental Model: Base Case & Tree", 12, "Factorial, Fibonacci, call tree tracing, recursion vs iteration"),
+            m("6. Stack Trace Debugging & Practice Lab", 8, "Reading real exception traces, recursion dry-run exercises"),
+        )
+        7 -> listOf(
+            m("1. Contiguous Heap Layout & Indexing Math", 8, "Base + i×size O(1) lookup, default zero/null values, length field"),
+            m("2. Creating, Initializing & Traversing 1D Arrays", 7, "Array literals, new keyword, shallow copy vs deep copy"),
+            m("3. Reference Passing & Array Mutation Bugs", 8, "Aliasing two refs, ArrayIndexOutOfBoundsException prevention"),
+            m("4. 2D Matrices & Jagged Arrays in Memory", 10, "Array of array references, row/col traversal, transpose & diagonals"),
+            m("5. java.util.Arrays Utility & Sorting/Searching", 7, "sort, binarySearch, copyOf, equals, deepToString"),
+            m("6. Classic Interview Array Patterns", 10, "Max/min, reverse in-place, prefix sum, two-pointer intro"),
+        )
+        8 -> listOf(
+            m("1. Why Strings Are Immutable in Java", 8, "Security, thread-safety, hashcode caching, pool sharing"),
+            m("2. String Constant Pool vs Heap Allocation", 10, "Literals vs new String(), intern(), == vs .equals()"),
+            m("3. Essential String APIs & Edge Cases", 9, "substring, split, trim/strip, compareTo, indexOf, regex traps"),
+            m("4. StringBuilder & StringBuffer Internals", 9, "Mutable char/byte buffer, capacity doubling, loop concat O(n²) vs O(n)"),
+            m("5. Character Encoding, Immutability Lab & Qs", 8, "Anagram/palindrome trace, compact strings, top interview Qs"),
+        )
+        9 -> listOf(
+            m("1. Classes as Blueprints & Objects on Heap", 8, "State + behavior, reference variables, null references"),
+            m("2. Constructors, Overloading & this() Chaining", 10, "Default constructor rule, parameterized constructors, this keyword"),
+            m("3. Encapsulation & Access Modifiers Table", 9, "private/default/protected/public visibility, getters/setters validation"),
+            m("4. static Fields, Methods & Init Blocks", 9, "Class-level memory vs instance memory, static execution order"),
+            m("5. Object Lifecycle, Garbage Collection & Design Lab", 9, "Eligible for GC, clean domain class walkthrough, common OOP traps"),
+        )
+        10 -> listOf(
+            m("1. IS-A Relationships & extends Mechanics", 8, "Single/multilevel/hierarchical inheritance, why no multiple class inheritance"),
+            m("2. super Keyword & Constructor Chaining Order", 9, "Parent constructor runs first, shadowing fields vs calling methods"),
+            m("3. Method Overriding vs Hiding & @Override", 9, "Covariant returns, access narrowing rules, static method hiding"),
+            m("4. Runtime Polymorphism & Dynamic Dispatch", 11, "Parent ref = Child obj, vtable lookup, compile-time vs runtime types"),
+            m("5. Upcasting, Downcasting & ClassCastException", 8, "Safe instanceof checks, final classes/methods, interview puzzles"),
+        )
+        11 -> listOf(
+            m("1. Abstraction Mindset: Hiding Implementation", 7, "Abstract classes vs concrete classes, partial contracts"),
+            m("2. Interfaces, Contracts & Multiple Implementation", 10, "public static final fields, default/static/private interface methods"),
+            m("3. Abstract Class vs Interface (When to Pick What)", 9, "Side-by-side matrix, diamond problem resolution in Java 8+"),
+            m("4. Enums, Constructors & Constant-Specific Logic", 8, "Type-safe constants, values(), EnumSet/EnumMap"),
+            m("5. Records, Sealed Classes & Modern Modeling", 8, "Immutable DTO records, exhaustive switch with sealed hierarchies"),
+        )
+        12 -> listOf(
+            m("1. Throwable Hierarchy: Error vs Exception", 8, "Checked vs unchecked exceptions, runtime bugs vs recoverable failures"),
+            m("2. try-catch Control Flow & Multi-Catch Ordering", 9, "Specific before general, exception propagation up call stack"),
+            m("3. finally Block Guarantees & Return Traps", 8, "What happens when finally has return or throws"),
+            m("4. throw vs throws & Custom Domain Exceptions", 8, "Checked vs unchecked custom exceptions, preserving root cause"),
+            m("5. try-with-Resources & Suppressed Exceptions", 9, "AutoCloseable, reverse closing order, best practices"),
+        )
+        13 -> listOf(
+            m("1. Collections Architecture & Generics Basics", 9, "Iterable/Collection/Map, type safety, wildcards (? extends / ? super)"),
+            m("2. ArrayList vs LinkedList Internals", 10, "Dynamic resize 1.5×, doubly-linked nodes, O(1) vs O(n) matrix"),
+            m("3. HashSet, LinkedHashSet & TreeSet", 8, "Uniqueness, ordering guarantees, Comparable vs Comparator"),
+            m("4. HashMap Deep Internals (Buckets, Hashing, Treeify)", 12, "hashCode() + equals() contract, collisions, load factor 0.75, Java 8 red-black tree"),
+            m("5. Queue, Deque, PriorityQueue & Iteration Traps", 9, "ArrayDeque, heap priority queue, ConcurrentModificationException"),
+        )
+        14 -> listOf(
+            m("1. Modern File I/O (java.nio.file.Files)", 8, "Path, BufferedReader/Writer, reading/writing safely with UTF-8"),
+            m("2. Functional Interfaces & Lambda Expressions", 9, "Predicate, Function, Consumer, Supplier, method references (::)"),
+            m("3. Streams Pipeline: Lazy Intermediate vs Terminal", 11, "filter/map/flatMap/sorted vs collect/reduce/count, single-use rule"),
+            m("4. Collectors, groupingBy & Parallel Stream Risks", 9, "Real-world aggregation pipelines, when parallel hurts"),
+            m("5. Optional<T> Best Practices & Anti-Patterns", 7, "orElse vs orElseGet, avoiding .get() & null field anti-pattern"),
+        )
+        15 -> listOf(
+            m("1. Processes vs Threads & OS Scheduling", 8, "Shared heap vs per-thread stack, why concurrency is hard"),
+            m("2. Thread Lifecycle States & Creation Ways", 9, "NEW/RUNNABLE/BLOCKED/WAITING/TIMED_WAITING/TERMINATED, Runnable/Callable"),
+            m("3. Race Conditions, synchronized & volatile", 11, "Monitor locks, visibility vs atomicity, deadlock 4 conditions"),
+            m("4. ExecutorService, Thread Pools & CompletableFuture", 10, "Fixed/cached pools, Future, async pipelines, graceful shutdown"),
+            m("5. End-to-End Java Mini Project Architecture", 10, "Putting OOP, Collections, Streams, Exceptions & Threads together"),
+        )
+        else -> genericMasterModules("Java Programming", ch)
+    }
+
+    private fun genericMasterModules(courseTitle: String, ch: LearnChapter): List<DeepLearnSubModule> {
+        val topics = ch.keyTopics.split(Regex("[,·;]")).map { it.trim() }.filter { it.isNotBlank() }
+        val list = mutableListOf(
+            m(
+                "1. Why ${ch.title} Exists & Big Picture",
+                8,
+                "Real-world problem it solves, core mental model, where it fits in $courseTitle",
+            ),
+        )
+        topics.take(4).forEachIndexed { idx, t ->
+            list += m(
+                "${idx + 2}. Deep Dive: $t",
+                9 + (idx % 2) * 2,
+                "Complete rules, exact syntax/mechanics, internal flow, and worked example for $t",
+            )
+        }
+        val nextNum = list.size + 1
+        list += m(
+            "$nextNum. Complete Worked Examples & Line-by-Line Trace",
+            10,
+            "Real end-to-end example(s), memory/output tracing, and modifying inputs",
+        )
+        list += m(
+            "${nextNum + 1}. Edge Cases, Common Bugs & Interview Q&A",
+            9,
+            "Subtle traps beginners hit, performance trade-offs, and top interview questions",
+        )
+        return list
+    }
+}
+
+/**
  * Reactive, thread-safe persistent store backing Loom's Learn Anything classroom & Live Blackboard.
  */
 class LearnStore private constructor(context: Context) {
@@ -1704,6 +2013,228 @@ class LearnStore private constructor(context: Context) {
         return sb.toString()
     }
 
+    fun openDeepLearnChapter(chapterNumber: Int, autoStartFirst: Boolean = true) {
+        val cur = _state.value
+        val ch = cur.chapters.firstOrNull { it.number == chapterNumber }
+            ?: cur.chapters.firstOrNull()
+            ?: LearnChapter(number = chapterNumber, title = cur.lessonTitle.ifBlank { cur.courseTitle.ifBlank { "Chapter $chapterNumber" } })
+        val course = cur.courseTitle.ifBlank { "Core Subject" }
+        val subs = MasterDeepLearnCatalog.buildSubModules(course, ch, cur.completedDeepSubKeys)
+        val cachedDetails = mutableMapOf<Int, DeepLearnDetail>()
+        subs.forEach { sub ->
+            loadCachedDeepDetail(course, ch.number, sub.index)?.let { cachedDetails[sub.index] = it }
+        }
+        val firstIncomplete = subs.firstOrNull { !it.completed }?.index ?: 0
+        val totalMins = subs.sumOf { it.estimatedMinutes }
+
+        updateAndSave { st ->
+            st.copy(
+                activeScreen = LearnScreen.DEEP_LEARN,
+                currentChapterNumber = ch.number,
+                deepLearn = DeepLearnChapterState(
+                    chapterNumber = ch.number,
+                    chapterTitle = ch.title,
+                    totalMinutes = totalMins,
+                    subModules = subs,
+                    activeSubModuleIndex = firstIncomplete,
+                    detailsByIndex = cachedDetails,
+                    loadingSubModuleIndex = null,
+                    error = "",
+                ),
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        if (autoStartFirst && firstIncomplete !in cachedDetails) {
+            generateDeepLearnDetailAsync(ch.number, firstIncomplete)
+        }
+    }
+
+    fun selectDeepLearnSubModule(subIndex: Int) {
+        val dl = _state.value.deepLearn
+        if (subIndex !in dl.subModules.indices) return
+        val hasCached = dl.detailsByIndex.containsKey(subIndex)
+        updateLiveOnly { st ->
+            st.copy(
+                deepLearn = st.deepLearn.copy(
+                    activeSubModuleIndex = subIndex,
+                    error = "",
+                ),
+            )
+        }
+        if (!hasCached) {
+            generateDeepLearnDetailAsync(dl.chapterNumber, subIndex)
+        }
+    }
+
+    fun markDeepLearnSubComplete(subIndex: Int, advanceNext: Boolean = true) {
+        val st = _state.value
+        val dl = st.deepLearn
+        if (subIndex !in dl.subModules.indices) return
+        val key = MasterDeepLearnCatalog.subKey(st.courseTitle.ifBlank { "Core Subject" }, dl.chapterNumber, subIndex)
+        val nextKeys = st.completedDeepSubKeys + key
+        val updatedSubs = dl.subModules.map { if (it.index == subIndex) it.copy(completed = true) else it }
+        val targetNextIdx = if (advanceNext) {
+            (subIndex + 1).takeIf { it < updatedSubs.size } ?: subIndex
+        } else {
+            subIndex
+        }
+        updateAndSave { cur ->
+            cur.copy(
+                completedDeepSubKeys = nextKeys,
+                deepLearn = cur.deepLearn.copy(
+                    subModules = updatedSubs,
+                    activeSubModuleIndex = targetNextIdx,
+                ),
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+        if (advanceNext && targetNextIdx != subIndex && !dl.detailsByIndex.containsKey(targetNextIdx)) {
+            generateDeepLearnDetailAsync(dl.chapterNumber, targetNextIdx)
+        }
+    }
+
+    fun generateDeepLearnDetailAsync(
+        chapterNumber: Int,
+        subIndex: Int,
+        forceRefresh: Boolean = false,
+    ) {
+        val snap = _state.value
+        val dl = snap.deepLearn
+        if (dl.chapterNumber != chapterNumber) return
+        val sub = dl.subModules.getOrNull(subIndex) ?: return
+        val course = snap.courseTitle.ifBlank { "Core Subject" }
+        val lang = snap.preferredLanguage.ifBlank { "Telugu" }
+
+        if (!forceRefresh && dl.detailsByIndex.containsKey(subIndex)) return
+
+        updateLiveOnly { st ->
+            st.copy(
+                deepLearn = st.deepLearn.copy(
+                    loadingSubModuleIndex = subIndex,
+                    error = "",
+                ),
+            )
+        }
+
+        scope.launch {
+            val prompt = buildString {
+                append("You are teaching ONE complete, unhurried, university-grade deep sub-lesson of a 1-hour masterclass.\n")
+                append("Subject: '$course'\n")
+                append("Chapter ${dl.chapterNumber}: '${dl.chapterTitle}'\n")
+                append("Sub-lesson ${sub.index + 1}/${dl.subModules.size}: '${sub.title}' (target depth: ~${sub.estimatedMinutes} minutes of real teaching)\n")
+                append("Must cover EVERY detail of: ${sub.focusAreas}\n")
+                append("Language for explanation: $lang (keep code & technical keywords in English; explain clearly like a great senior professor talking in simple everyday $lang — NO rushed bullets, NO skipped details!).\n")
+                append("Return ONLY valid JSON object (no markdown fences) with schema:\n")
+                append("{\n")
+                append("  \"title\": \"${sub.title}\",\n")
+                append("  \"why_it_matters\": \"2-3 crystal clear sentences on why this exact concept matters in real software/exams\",\n")
+                append("  \"full_explanation\": \"Detailed 2-3 short readable paragraphs (newline separated) explaining every mechanism, step-by-step, with an everyday analogy so a beginner becomes confident\",\n")
+                append("  \"rules\": [{\"term\":\"exact keyword/concept/step\",\"detail\":\"clear complete explanation with no skipped nuance\"}],  // 5 to 8 thorough items\n")
+                append("  \"examples\": [{\"label\":\"Example title\",\"code\":\"complete clean 6-14 line snippet\",\"output\":\"exact output\",\"trace\":\"line-by-line dry-run trace\"}],  // 1 to 2 worked examples\n")
+                append("  \"common_mistakes\": [\"mistake + exact reason why it happens and how to fix\"],  // 3 to 4 traps\n")
+                append("  \"interview_qa\": [{\"q\":\"realistic interview or exam question\",\"a\":\"crisp authoritative answer\"}],  // 2 to 3 Q&As\n")
+                append("  \"sketch\": {\"kind\":\"MEMORY_MAP|FLOW_BRANCH|ARRAY_TRACE|COMPARE_SPLIT|GRAPH_TREE|FLOW_PIPELINE\",\"title\":\"short title\",\"left_header\":\"\",\"right_header\":\"\",\"boxes\":[{\"label\":\"...\",\"detail\":\"...\",\"zone\":\"left|right|top|decision|true|false|bottom|cell|node|main\",\"active\":true}],\"arrows\":[{\"from\":0,\"to\":1,\"label\":\"\",\"dashed\":false}],\"footer\":\"1-line takeaway\"}\n")
+                append("}")
+            }
+
+            val parsed = runCatching {
+                val raw = callStructuredLlm(
+                    systemPrompt = "You are a world-class Computer Science professor creating exhaustive, crystal-clear visual lessons. Return ONLY valid JSON (no markdown fences).",
+                    userPrompt = prompt,
+                )
+                LearnAnythingParser.parseDeepLearnDetail(raw, sub, course, dl.chapterTitle)
+            }.getOrNull()
+
+            val detail = parsed ?: buildFallbackDeepDetail(course, dl.chapterTitle, sub, lang)
+            saveCachedDeepDetail(course, dl.chapterNumber, sub.index, detail)
+
+            updateLiveOnly { st ->
+                if (st.deepLearn.chapterNumber != chapterNumber) st
+                else st.copy(
+                    deepLearn = st.deepLearn.copy(
+                        detailsByIndex = st.deepLearn.detailsByIndex + (subIndex to detail),
+                        loadingSubModuleIndex = if (st.deepLearn.loadingSubModuleIndex == subIndex) null else st.deepLearn.loadingSubModuleIndex,
+                        error = if (parsed == null) "Loaded offline blueprint — tap Regenerate when online for full AI masterclass." else "",
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun buildFallbackDeepDetail(
+        course: String,
+        chapterTitle: String,
+        sub: DeepLearnSubModule,
+        lang: String,
+    ): DeepLearnDetail {
+        val parts = sub.focusAreas.split(Regex("[,·;]")).map { it.trim() }.filter { it.isNotBlank() }
+        val rules = parts.mapIndexed { i, p ->
+            DeepLearnRule(
+                term = "${i + 1}. $p",
+                detail = "Essential part of '${sub.title}'. Understand what it does, its exact syntax/rule, and trace one concrete case before moving on.",
+            )
+        }.ifEmpty {
+            listOf(DeepLearnRule("Core Concept", sub.focusAreas.ifBlank { sub.title }))
+        }
+        return DeepLearnDetail(
+            subModuleIndex = sub.index,
+            title = sub.title,
+            estimatedMinutes = sub.estimatedMinutes,
+            whyItMatters = "This ~${sub.estimatedMinutes}-min lesson builds complete mastery over '${sub.title}' inside '$chapterTitle' ($course) so nothing gets skipped.",
+            fullExplanation = "Offline study blueprint loaded in $lang. Focus areas to cover thoroughly: ${sub.focusAreas}.\n\nTap 'Teach on Buds' to hear a live step-by-step lecture or tap 'Regenerate AI' to pull the complete detailed lesson with worked examples and interview Q&A.",
+            rules = rules,
+            commonMistakes = listOf(
+                "Skipping directly to syntax before understanding why '${sub.title}' exists.",
+                "Not dry-running examples line by line with edge inputs.",
+            ),
+            sketch = LearnAnythingParser.buildSmartSketchForTopic("$course $chapterTitle ${sub.title}", sub.focusAreas, sub.title),
+            source = "offline",
+        )
+    }
+
+    private fun deepCacheFile(course: String, chapterNum: Int, subIndex: Int): File {
+        val dir = File(appContext.filesDir, "learn_deep_cache").apply { mkdirs() }
+        val slug = course.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(32).ifBlank { "course" }
+        return File(dir, "${slug}_ch${chapterNum}_sub${subIndex}.json")
+    }
+
+    private fun saveCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int, d: DeepLearnDetail) {
+        if (d.source == "offline") return
+        runCatching {
+            val rulesArr = JSONArray().apply {
+                d.rules.forEach { put(JSONObject().put("term", it.term).put("detail", it.detail)) }
+            }
+            val exArr = JSONArray().apply {
+                d.examples.forEach {
+                    put(JSONObject().put("label", it.label).put("code", it.code).put("output", it.output).put("trace", it.trace))
+                }
+            }
+            val qaArr = JSONArray().apply {
+                d.interviewQa.forEach { (q, a) -> put(JSONObject().put("q", q).put("a", a)) }
+            }
+            val root = JSONObject()
+                .put("title", d.title)
+                .put("why_it_matters", d.whyItMatters)
+                .put("full_explanation", d.fullExplanation)
+                .put("rules", rulesArr)
+                .put("examples", exArr)
+                .put("common_mistakes", JSONArray(d.commonMistakes))
+                .put("interview_qa", qaArr)
+                .put("sketch", serializeSketch(d.sketch))
+            deepCacheFile(course, chapterNum, subIndex).writeText(root.toString())
+        }
+    }
+
+    private fun loadCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int): DeepLearnDetail? {
+        val file = deepCacheFile(course, chapterNum, subIndex)
+        if (!file.exists()) return null
+        return runCatching {
+            val raw = file.readText()
+            val sub = DeepLearnSubModule(subIndex, "", 8, "")
+            LearnAnythingParser.parseDeepLearnDetail(raw, sub, course, "Chapter $chapterNum")
+        }.getOrNull()
+    }
+
     fun beginLiveTeachingTurn(resetTranscript: Boolean = true) {
         lessonTurnActive = true
         updateLiveOnly { cur ->
@@ -1944,6 +2475,13 @@ class LearnStore private constructor(context: Context) {
                 if (active.keyTopics.isNotBlank()) append(" [Key Topics: ${active.keyTopics}]")
                 append(". ")
             }
+            if (s.activeScreen == LearnScreen.DEEP_LEARN && s.deepLearn.subModules.isNotEmpty()) {
+                val activeSub = s.deepLearn.subModules.getOrNull(s.deepLearn.activeSubModuleIndex)
+                append("DEEP LEARN MODE ACTIVE (~${s.deepLearn.totalMinutes} min chapter masterclass): ")
+                if (activeSub != null) {
+                    append("Studying Sub-lesson ${activeSub.index + 1}/${s.deepLearn.subModules.size} '${activeSub.title}' (~${activeSub.estimatedMinutes}m, focus: ${activeSub.focusAreas}). Teach thoroughly with every detail and zero rushing! ")
+                }
+            }
             if (next != null) append("Next Ch ${next.number}: ${next.title}. ")
             append("Chapters: [$idxStr]. ")
         }
@@ -1994,6 +2532,7 @@ class LearnStore private constructor(context: Context) {
             .put("deepSteps", serializeDeepSteps(state.deepSteps))
             .put("activeDeepStepIndex", state.activeDeepStepIndex)
             .put("quizQuestions", serializeQuiz(state.quizQuestions))
+            .put("completedDeepSubKeys", JSONArray(state.completedDeepSubKeys.toList()))
             .put("updatedAtMs", state.updatedAtMs)
 
         val chArr = JSONArray()
@@ -2057,7 +2596,14 @@ class LearnStore private constructor(context: Context) {
             }
             val screen = runCatching {
                 LearnScreen.valueOf(root.optString("activeScreen", LearnScreen.SYLLABUS.name))
-            }.getOrDefault(LearnScreen.SYLLABUS)
+            }.getOrDefault(LearnScreen.SYLLABUS).let {
+                // Restore cleanly to Syllabus if app was killed while inside transient Deep Learn loader
+                if (it == LearnScreen.DEEP_LEARN) LearnScreen.SYLLABUS else it
+            }
+            val deepKeysArr = root.optJSONArray("completedDeepSubKeys") ?: JSONArray()
+            val completedDeepKeys = (0 until deepKeysArr.length()).mapNotNull { i ->
+                deepKeysArr.optString(i).takeIf { it.isNotBlank() }
+            }.toSet()
             val loadedCourse = root.optString("courseTitle")
             val loadedTitle = root.optString("lessonTitle")
             val loadedFlow = root.optString("diagramFlow")
@@ -2094,6 +2640,7 @@ class LearnStore private constructor(context: Context) {
                 deepSteps = loadedDeep,
                 activeDeepStepIndex = root.optInt("activeDeepStepIndex", 0).coerceIn(0, (loadedDeep.size - 1).coerceAtLeast(0)),
                 quizQuestions = loadedQuiz,
+                completedDeepSubKeys = completedDeepKeys,
                 diagramImagePath = root.optString("diagramImagePath"),
                 diagramImageUrl = root.optString("diagramImageUrl"),
                 diagramCaption = root.optString("diagramCaption"),
