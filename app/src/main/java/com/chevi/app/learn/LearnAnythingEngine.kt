@@ -1910,6 +1910,17 @@ class LearnStore private constructor(context: Context) {
     }
 
     fun selectQuizOption(questionIndex: Int, optionIndex: Int) {
+        val snap = _state.value
+        val q = snap.quizQuestions.getOrNull(questionIndex)
+        if (q != null && optionIndex != q.correctIndex) {
+            LearnRevisionStore.get(appContext).addWeakCard(
+                courseTitle = snap.courseTitle.ifBlank { "Study" },
+                chapterNumber = snap.currentChapterNumber,
+                topicTitle = snap.lessonTitle.ifBlank { "Ch ${snap.currentChapterNumber}" },
+                prompt = if (q.codeSnippet.isNotBlank()) "${q.question}\n\n${q.codeSnippet}" else q.question,
+                answer = "Correct: ${q.options.getOrElse(q.correctIndex) { "" }}\nWhy: ${q.explanation}",
+            )
+        }
         updateAndSave { cur ->
             if (questionIndex !in cur.quizQuestions.indices) cur
             else cur.copy(
@@ -2111,6 +2122,8 @@ class LearnStore private constructor(context: Context) {
             subIndex
         }
         val allSubsDone = updatedSubs.isNotEmpty() && updatedSubs.all { it.completed }
+        val completedMins = updatedSubs.firstOrNull { it.index == subIndex }?.estimatedMinutes ?: 6
+        LearnRevisionStore.get(appContext).recordStudyActivity(minutes = completedMins)
         updateAndSave { cur ->
             val updatedChapters = if (allSubsDone) {
                 cur.chapters.map { if (it.number == dl.chapterNumber) it.copy(completed = true) else it }

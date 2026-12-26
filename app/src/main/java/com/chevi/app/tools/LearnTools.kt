@@ -1,7 +1,9 @@
 package com.chevi.app.tools
 
 import com.chevi.app.learn.LearnAnythingParser
+import com.chevi.app.learn.LearnRevisionStore
 import com.chevi.app.learn.LearnScreen
+import com.chevi.app.learn.LearnSearchIndex
 import com.chevi.app.learn.LearnStore
 
 /**
@@ -112,6 +114,59 @@ object LearnTools {
                     val dl = store.state.value.deepLearn
                     val activeSub = dl.subModules.getOrNull(dl.activeSubModuleIndex)
                     "Opened Deep Learn Masterclass for Chapter ${dl.chapterNumber}: '${dl.chapterTitle}' (~${dl.totalMinutes} min across ${dl.subModules.size} full sub-lessons). Active: '${activeSub?.title ?: "Lesson 1"}' (~${activeSub?.estimatedMinutes ?: 8}m). Teach this exact sub-lesson patiently and thoroughly in ${cur.preferredLanguage} with zero skipped details."
+                },
+            ),
+        )
+
+        register(
+            ToolDefinition(
+                name = "learn_search",
+                description = "Search instantaneously across all 19 B.Tech subjects, 251 chapters, and ~1,500 sub-chapters and optionally jump directly to the best matching sub-chapter.",
+                properties = listOf(
+                    ToolProp("query", "string", "Keyword or topic e.g. 'HashMap collision', 'Banker algorithm', 'K-Map', 'Transformer attention'"),
+                    ToolProp("open_top", "boolean", "If true, immediately opens the top matching sub-chapter in Deep Learn mode", required = false),
+                ),
+                executor = { ctx, a ->
+                    val q = a.getString("query")
+                    val hits = LearnSearchIndex.search(q, maxResults = 5)
+                    if (hits.isEmpty()) {
+                        "No exact sub-chapter match found for '$q'."
+                    } else {
+                        val openTop = a.optBoolean("open_top", true)
+                        if (openTop) {
+                            val top = hits.first()
+                            val store = LearnStore.get(ctx)
+                            store.loadMasterSyllabusForSubject(top.courseTitle, store.state.value.preferredLanguage)
+                            store.openDeepLearnChapter(top.chapterNumber, autoStartFirst = true, initialSubIndex = top.subIndex)
+                        }
+                        val summary = hits.take(3).joinToString("; ") { "${it.courseTitle} -> ${it.title}" }
+                        if (openTop) "Opened top match '${hits.first().title}' in ${hits.first().courseTitle}. Other hits: $summary"
+                        else "Top matches for '$q': $summary"
+                    }
+                },
+            ),
+        )
+
+        register(
+            ToolDefinition(
+                name = "learn_cheat_sheet",
+                description = "Generate a crisp one-page exam revision cheat sheet for the active or requested chapter.",
+                properties = listOf(
+                    ToolProp("chapter_number", "integer", "Optional chapter number", required = false),
+                ),
+                executor = { ctx, a ->
+                    val store = LearnStore.get(ctx)
+                    val s = store.state.value
+                    val chNum = a.optInt("chapter_number", s.currentChapterNumber)
+                    val ch = s.chapters.firstOrNull { it.number == chNum }
+                    LearnRevisionStore.get(ctx).generateCheatSheetAsync(
+                        courseTitle = s.courseTitle.ifBlank { "Java Programming" },
+                        chapterNumber = chNum,
+                        chapterTitle = ch?.title ?: s.lessonTitle.ifBlank { "Chapter $chNum" },
+                        keyTopics = ch?.keyTopics.orEmpty(),
+                        language = s.preferredLanguage,
+                    )
+                    "Generating a 1-page exam Cheat Sheet for Chapter $chNum (${ch?.title ?: s.lessonTitle}). Open 'Cheat Sheet' in the Learn tab to view or export PDF."
                 },
             ),
         )

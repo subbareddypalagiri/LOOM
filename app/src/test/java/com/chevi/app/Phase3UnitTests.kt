@@ -561,4 +561,87 @@ class Phase3UnitTests {
             assertTrue("featuredPreset '$preset' failed to resolve!", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate(preset) != null)
         }
     }
+
+    @Test
+    fun learnPowerFeatures_searchSpacedRepAudioPracticeInterviewAndPhotoParse() {
+        val reg = ToolRegistry()
+        assertTrue(reg.get("learn_search") != null)
+        assertTrue(reg.get("learn_cheat_sheet") != null)
+
+        // 1. Instant Search across 1,500+ sub-chapters
+        val hashHits = com.chevi.app.learn.LearnSearchIndex.search("HashMap")
+        assertTrue(hashHits.isNotEmpty())
+        assertTrue(hashHits.any { it.templateId == "java" || it.templateId == "dsa" })
+
+        val bankerHits = com.chevi.app.learn.LearnSearchIndex.search("Banker")
+        assertTrue(bankerHits.any { it.templateId == "operating_systems" })
+
+        val kmapHits = com.chevi.app.learn.LearnSearchIndex.search("K-Map")
+        assertTrue(kmapHits.any { it.templateId == "digital_embedded" })
+
+        val attnHits = com.chevi.app.learn.LearnSearchIndex.search("Attention")
+        assertTrue(attnHits.any { it.templateId == "dl_genai" })
+
+        // 2. Spaced Repetition SM-2 intervals (1 -> 3 -> 7 -> 14, reset on miss)
+        val baseCard = com.chevi.app.learn.RevisionCard("c1", "Java", 1, "JVM", "What runs bytecode?", "JVM")
+        val r1 = com.chevi.app.learn.SpacedRepetitionMath.scheduleNext(baseCard, true, 1000L)
+        val r2 = com.chevi.app.learn.SpacedRepetitionMath.scheduleNext(r1, true, 2000L)
+        val r3 = com.chevi.app.learn.SpacedRepetitionMath.scheduleNext(r2, true, 3000L)
+        val r4 = com.chevi.app.learn.SpacedRepetitionMath.scheduleNext(r3, true, 4000L)
+        val reset = com.chevi.app.learn.SpacedRepetitionMath.scheduleNext(r4, false, 5000L)
+        assertEquals(1, r1.intervalDays)
+        assertEquals(3, r2.intervalDays)
+        assertEquals(7, r3.intervalDays)
+        assertEquals(14, r4.intervalDays)
+        assertEquals(0, reset.repetitions)
+        assertEquals(1, reset.intervalDays)
+
+        // 3. Daily Study Plan respects daily minute budget
+        val javaTpl = com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Java")!!
+        val plan = com.chevi.app.learn.SpacedRepetitionMath.buildDailyPlan(
+            courseTitle = javaTpl.displayTitle,
+            chapters = javaTpl.chapters,
+            completedKeys = emptySet(),
+            dailyMinutes = 30,
+            maxItems = 8,
+        )
+        assertEquals(8, plan.size)
+        assertEquals("Today", plan.first().dayLabel)
+        assertTrue(plan.any { it.dayLabel != "Today" })
+
+        // 4. Audio lecture script & chunker
+        val chunks = com.chevi.app.learn.LearnAudioPlayer.splitIntoChunks(
+            "Sentence one explains JVM. Sentence two explains bytecode. Sentence three explains ClassLoader.",
+            maxChars = 58,
+        )
+        assertTrue(chunks.size >= 2)
+
+        // 5. Cheat sheet, Practice Lab, Interview & Photo-to-Course JSON parsers
+        val cs = com.chevi.app.learn.SpacedRepetitionMath.parseCheatSheetJson(
+            """{"one_line_summary":"Core JVM flow","core_rules":["javac compiles"],"formulas_or_syntax":["java Main"],"traps":["Omit .class"],"rapid_qa":[{"q":"WORA?","a":"Bytecode runs on JVM"}]}""",
+            "Java", 1, "Intro",
+        )
+        assertEquals(1, cs?.coreRules?.size)
+        assertEquals(1, cs?.rapidQa?.size)
+
+        val ch = com.chevi.app.learn.PracticeInterviewParsers.parseChallengeJson(
+            """{"title":"Loop Bug","type":"BUG_FIX","prompt":"Find bug","starter_code":"for(int i=0;i<=5;i++)","hints":["Check bound"],"expected_answer":"i<5","explanation":"Off by one"}""",
+            "Loops",
+        )
+        assertEquals("BUG_FIX", ch?.type)
+        assertEquals(1, ch?.hints?.size)
+
+        val iv = com.chevi.app.learn.PracticeInterviewParsers.parseInterviewFeedback(
+            """{"score":8,"nailed":"Explained hashing well","missing":"Treeify threshold","ideal_answer":"Java 8 converts >8 nodes to RB tree","next_question":"How does resize work?"}""",
+        )
+        assertEquals(8, iv?.first)
+        assertEquals("How does resize work?", iv?.third)
+
+        val extracted = com.chevi.app.learn.LearnPhotoToCourse.parseExtractedCourseJson(
+            """{"subject":"Signals & Systems","chapters":[{"number":1,"title":"Fourier Series","topics":"Harmonics, Convergence"},{"number":2,"title":"Laplace Transform","topics":"ROC, Poles"}]}""",
+            "",
+        )
+        assertEquals("Signals & Systems", extracted?.subjectTitle)
+        assertEquals(2, extracted?.chapterCount)
+    }
 }

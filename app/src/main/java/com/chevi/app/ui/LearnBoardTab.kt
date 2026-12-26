@@ -151,10 +151,15 @@ import com.chevi.app.learn.DeepLearnSubModule
 import com.chevi.app.learn.DeepStep
 import com.chevi.app.learn.DiagramFetcher
 import com.chevi.app.learn.LearnAnythingParser
+import com.chevi.app.learn.LearnAudioPlayer
 import com.chevi.app.learn.LearnBoardState
 import com.chevi.app.learn.LearnChapter
+import com.chevi.app.learn.LearnCoachEngine
+import com.chevi.app.learn.LearnPdfExporter
 import com.chevi.app.learn.LearnQuizQuestion
+import com.chevi.app.learn.LearnRevisionStore
 import com.chevi.app.learn.LearnScreen
+import com.chevi.app.learn.LearnSearchIndex
 import com.chevi.app.learn.LearnStore
 import com.chevi.app.learn.MasterDeepLearnCatalog
 import com.chevi.app.learn.MasterSyllabusCatalog
@@ -175,10 +180,34 @@ fun LearnBoardTab(
 ) {
     val ctx = LocalContext.current
     val learnStore = remember { LearnStore.get(ctx) }
+    val revisionStore = remember { LearnRevisionStore.get(ctx) }
+    val audioPlayer = remember { LearnAudioPlayer.get(ctx) }
+    val coachEngine = remember { LearnCoachEngine.get(ctx) }
     val state by learnStore.state.collectAsState()
+    val revState by revisionStore.state.collectAsState()
+    val audioState by audioPlayer.state.collectAsState()
 
     var showNotepadSheet by remember { mutableStateOf(false) }
+    var showRevisionSheet by remember { mutableStateOf(false) }
+    var showCheatSheet by remember { mutableStateOf(false) }
+    var showPracticeLab by remember { mutableStateOf(false) }
+    var showMockInterview by remember { mutableStateOf(false) }
+    var showStudyPlan by remember { mutableStateOf(false) }
+    var showPhotoToCourse by remember { mutableStateOf(false) }
     var zoomDiagram by remember { mutableStateOf(false) }
+
+    val activeChTitle = state.chapters.firstOrNull { it.number == state.currentChapterNumber }?.title
+        ?: state.lessonTitle.ifBlank { state.courseTitle.ifBlank { "Core Programming" } }
+    val activeChTopics = state.chapters.firstOrNull { it.number == state.currentChapterNumber }?.keyTopics.orEmpty()
+
+    val exportPdfNow: (com.chevi.app.learn.ChapterCheatSheet?) -> Unit = { cs ->
+        val txt = LearnPdfExporter.buildPlainExportText(state, cs)
+        val title = cs?.let { "${it.courseTitle} — Ch ${it.chapterNumber} Cheat Sheet" }
+            ?: "${state.courseTitle.ifBlank { "Loom Study" }} Notes"
+        LearnPdfExporter.exportAndSharePdf(ctx, title, txt).onFailure {
+            Toast.makeText(ctx, "PDF export failed: ${it.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     val activeScreen = state.activeScreen
     LaunchedEffect(activeScreen) {
@@ -191,8 +220,24 @@ fun LearnBoardTab(
         learnStore.setActiveScreen(LearnScreen.SYLLABUS)
     }
 
-    AnimatedContent(
-        targetState = activeScreen,
+    Column(modifier = Modifier.fillMaxSize()) {
+        AudioLectureMiniBar(
+            audioState = audioState,
+            onTogglePause = { audioPlayer.togglePauseResume() },
+            onPrev = { audioPlayer.skipPrevSub() },
+            onNext = { audioPlayer.skipNextSub() },
+            onCycleSpeed = { audioPlayer.cycleSpeed() },
+            onAskDoubt = {
+                if (audioState.isPlaying && !audioState.isPaused) audioPlayer.togglePauseResume()
+                learnStore.markLessonTurnActive()
+                onRunPrompt("I paused the audio lecture at '${audioState.subModuleTitle}' in '${audioState.courseTitle}'. Explain this concept simply and wait for my doubt in ${state.preferredLanguage}.")
+            },
+            onStop = { audioPlayer.stop() },
+        )
+
+        AnimatedContent(
+            targetState = activeScreen,
+            modifier = Modifier.weight(1f),
         transitionSpec = {
             if (targetState == LearnScreen.BLACKBOARD) {
                 (slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { (it * 0.22f).toInt() } + fadeIn(tween(240))) togetherWith
@@ -212,6 +257,31 @@ fun LearnBoardTab(
                     liveCallActive = liveCallActive,
                     onStartLiveCall = onStartLiveCall,
                     onOpenNotes = { showNotepadSheet = true },
+                    dueRevisionCount = revState.dueCards().size,
+                    streakDays = revState.studyPlan.streakDays,
+                    onOpenRevision = { showRevisionSheet = true },
+                    onOpenCheatSheet = {
+                        showCheatSheet = true
+                        revisionStore.generateCheatSheetAsync(
+                            courseTitle = state.courseTitle.ifBlank { "Java Programming" },
+                            chapterNumber = state.currentChapterNumber,
+                            chapterTitle = activeChTitle,
+                            keyTopics = activeChTopics,
+                            language = state.preferredLanguage,
+                        )
+                    },
+                    onOpenPracticeLab = {
+                        showPracticeLab = true
+                        coachEngine.generateChallenge(state.courseTitle.ifBlank { "Java" }, activeChTitle, state.preferredLanguage)
+                    },
+                    onOpenMockInterview = { showMockInterview = true },
+                    onOpenStudyPlan = { showStudyPlan = true },
+                    onOpenPhotoToCourse = { showPhotoToCourse = true },
+                    onExportPdf = { exportPdfNow(revState.activeCheatSheet) },
+                    onSelectSearchHit = { hit ->
+                        learnStore.loadMasterSyllabusForSubject(hit.courseTitle, state.preferredLanguage)
+                        learnStore.openDeepLearnChapter(hit.chapterNumber, autoStartFirst = true, initialSubIndex = hit.subIndex)
+                    },
                     onOpenBlackboard = { learnStore.setActiveScreen(LearnScreen.BLACKBOARD) },
                     onOpenDeepLearnChapter = { chNum, subIdx ->
                         learnStore.openDeepLearnChapter(chNum, autoStartFirst = true, initialSubIndex = subIdx)
@@ -318,9 +388,72 @@ fun LearnBoardTab(
                         }
                     },
                     onOpenQuiz = { learnStore.openQuizPanel() },
+                    onPlayAudioLecture = { startIdx ->
+                        audioPlayer.startChapterLecture(
+                            courseTitle = state.courseTitle.ifBlank { state.deepLearn.chapterTitle },
+                            chapterNumber = state.deepLearn.chapterNumber,
+                            chapterTitle = state.deepLearn.chapterTitle,
+                            subModules = state.deepLearn.subModules,
+                            startSubIndex = startIdx,
+                            language = state.preferredLanguage,
+                            detailProvider = { idx -> learnStore.state.value.deepLearn.detailsByIndex[idx] },
+                            onSubChanged = { idx -> learnStore.selectDeepLearnSubModule(idx) },
+                        )
+                    },
+                    onExportPdf = { exportPdfNow(revState.activeCheatSheet) },
                 )
             }
         }
+    }
+    }
+
+    if (showRevisionSheet) {
+        RevisionDeckSheet(onDismiss = { showRevisionSheet = false })
+    }
+    if (showCheatSheet) {
+        CheatSheetModal(
+            state = state,
+            onDismiss = { showCheatSheet = false },
+            onExportPdf = { exportPdfNow(it) },
+        )
+    }
+    if (showStudyPlan) {
+        StudyPlanSheet(
+            state = state,
+            onDismiss = { showStudyPlan = false },
+            onOpenSubChapter = { chNum, subIdx ->
+                showStudyPlan = false
+                learnStore.openDeepLearnChapter(chNum, autoStartFirst = true, initialSubIndex = subIdx)
+            },
+        )
+    }
+    if (showPracticeLab) {
+        PracticeLabSheet(
+            courseTitle = state.courseTitle.ifBlank { "Java Programming" },
+            topicTitle = activeChTitle,
+            language = state.preferredLanguage,
+            onDismiss = { showPracticeLab = false },
+        )
+    }
+    if (showMockInterview) {
+        MockInterviewSheet(
+            defaultTopic = state.courseTitle.ifBlank { activeChTitle },
+            language = state.preferredLanguage,
+            onDismiss = { showMockInterview = false },
+            onVoiceInterview = { prompt ->
+                learnStore.markLessonTurnActive()
+                onRunPrompt(prompt)
+            },
+        )
+    }
+    if (showPhotoToCourse) {
+        PhotoToCourseSheet(
+            preferredLanguage = state.preferredLanguage,
+            onDismiss = { showPhotoToCourse = false },
+            onCourseCreated = { subject, chaptersRaw ->
+                learnStore.startCourse(subject, state.preferredLanguage, chaptersRaw, freshStart = true)
+            },
+        )
     }
 
     if (state.isQuizOpen) {
@@ -389,11 +522,23 @@ private fun SubjectsSyllabusScreen(
     liveCallActive: Boolean,
     onStartLiveCall: () -> Unit,
     onOpenNotes: () -> Unit,
+    dueRevisionCount: Int,
+    streakDays: Int,
+    onOpenRevision: () -> Unit,
+    onOpenCheatSheet: () -> Unit,
+    onOpenPracticeLab: () -> Unit,
+    onOpenMockInterview: () -> Unit,
+    onOpenStudyPlan: () -> Unit,
+    onOpenPhotoToCourse: () -> Unit,
+    onExportPdf: () -> Unit,
+    onSelectSearchHit: (com.chevi.app.learn.SearchHit) -> Unit,
     onOpenBlackboard: () -> Unit,
     onOpenDeepLearnChapter: (chapterNum: Int, subIndex: Int?) -> Unit,
     onRunPromptAndOpenBoard: (String) -> Unit,
 ) {
     var subjectInput by remember(state.courseTitle) { mutableStateOf(state.courseTitle) }
+    var searchQuery by remember { mutableStateOf("") }
+    val searchHits = remember(searchQuery) { LearnSearchIndex.search(searchQuery, maxResults = 16) }
     val tfColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = LoomPalette.Gold,
         unfocusedBorderColor = Color.White.copy(alpha = 0.14f),
@@ -554,6 +699,32 @@ private fun SubjectsSyllabusScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 1b. Instant Search across all 19 subjects & ~1,500 sub-chapters + Power Toolkit
+        item(key = "instant_search_and_tools") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                LearnInstantSearchCard(
+                    query = searchQuery,
+                    hits = searchHits,
+                    onQueryChange = { searchQuery = it },
+                    onSelectHit = { hit ->
+                        searchQuery = ""
+                        onSelectSearchHit(hit)
+                    },
+                )
+                LearnPowerToolkitStrip(
+                    dueRevisionCount = dueRevisionCount,
+                    streakDays = streakDays,
+                    onOpenRevision = onOpenRevision,
+                    onOpenCheatSheet = onOpenCheatSheet,
+                    onOpenPracticeLab = onOpenPracticeLab,
+                    onOpenMockInterview = onOpenMockInterview,
+                    onOpenStudyPlan = onOpenStudyPlan,
+                    onOpenPhotoToCourse = onOpenPhotoToCourse,
+                    onExportPdf = onExportPdf,
+                )
             }
         }
 

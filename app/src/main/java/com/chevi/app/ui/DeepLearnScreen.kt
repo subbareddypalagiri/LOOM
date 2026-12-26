@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
@@ -95,6 +97,8 @@ fun DeepLearnMasterclassScreen(
     onTeachSubOnBuds: (DeepLearnSubModule) -> Unit,
     onNextChapterDeepLearn: () -> Unit,
     onOpenQuiz: () -> Unit,
+    onPlayAudioLecture: (Int) -> Unit = {},
+    onExportPdf: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -160,8 +164,40 @@ fun DeepLearnMasterclassScreen(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = LoomPalette.Emerald.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, LoomPalette.Emerald.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .pressScale()
+                            .clickable { onPlayAudioLecture(activeIdx) },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Audio Lecture", tint = LoomPalette.Emerald, modifier = Modifier.size(13.dp))
+                            Text("Listen", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Emerald)
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.06f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        modifier = Modifier
+                            .pressScale()
+                            .clickable { onExportPdf() },
+                    ) {
+                        Icon(
+                            Icons.Rounded.PictureAsPdf,
+                            contentDescription = "Export PDF",
+                            tint = LoomPalette.Coral,
+                            modifier = Modifier.padding(6.dp).size(14.dp),
+                        )
+                    }
                     Surface(
                         shape = CircleShape,
                         color = Color.White.copy(alpha = 0.06f),
