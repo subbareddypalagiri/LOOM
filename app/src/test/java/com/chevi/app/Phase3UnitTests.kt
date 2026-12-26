@@ -375,5 +375,69 @@ class Phase3UnitTests {
         val parsedCommons = com.chevi.app.learn.LearnAnythingParser.parseWikimediaDiagramJson(commonsJson)
         assertEquals("https://upload.wikimedia.org/jvm.png", parsedCommons?.imageUrl)
         assertEquals("JVM architecture diagram", parsedCommons?.caption)
+
+        // Rasterized SVG thumbnail (SVG mime + PNG thumburl) should pass; raw SVG/logo should be filtered out
+        val svgThumbJson = """
+            {"query":{"pages":{
+                "1":{"title":"File:Bad_app_logo.png","imageinfo":[{"mime":"image/png","thumburl":"https://upload.wikimedia.org/logo.png"}]},
+                "2":{"title":"File:Memory_layout_diagram.svg","imageinfo":[{"mime":"image/svg+xml","thumburl":"https://upload.wikimedia.org/thumb/memory.png"}]}
+            }}}
+        """.trimIndent()
+        assertEquals("https://upload.wikimedia.org/thumb/memory.png", com.chevi.app.learn.LearnAnythingParser.parseWikimediaDiagramJson(svgThumbJson)?.imageUrl)
+
+        // MasterSyllabusCatalog word boundary ("Java" != "JavaScript") + full zero-skip coverage
+        val javaMaster = com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Core Java")
+        assertEquals("Java Programming", javaMaster?.displayTitle)
+        assertTrue((javaMaster?.chapters?.size ?: 0) >= 12)
+        val jsMaster = com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("JavaScript")
+        assertEquals("Web & React Development", jsMaster?.displayTitle)
+
+        // Merging sparse custom chapters pads to >= 10 without dropping user's AI chapters
+        val (mergedCustom, source) = com.chevi.app.learn.MasterSyllabusCatalog.mergeWithSyllabus(
+            subject = "Thermodynamics",
+            parsed = com.chevi.app.learn.LearnAnythingParser.parseChapterList("1. Zeroth Law\n2. First Law: Conservation"),
+            minChapters = 10,
+        )
+        assertEquals("merged", source)
+        assertEquals(10, mergedCustom.size)
+        assertEquals("Zeroth Law", mergedCustom[0].title)
+
+        // Diagram flows preserve method signatures with parentheses like main(String[] args)
+        val methodFlow = com.chevi.app.learn.LearnAnythingParser.parseDiagramFlows(
+            "Class Loader -> main(String[] args) -> Print Output",
+        )
+        assertEquals(listOf("Class Loader", "main(String[] args)", "Print Output"), methodFlow[0])
+
+        // Pure LearnStore transitions separate SYLLABUS from BLACKBOARD and keep all chapters (no .take(5))
+        val started = com.chevi.app.learn.LearnStore.computeStartCourseState(
+            current = com.chevi.app.learn.LearnBoardState(),
+            cleanSubject = "Java Programming",
+            preferredLanguage = "Telugu",
+            chapters = javaMaster!!.chapters,
+            syllabusSource = "master",
+            freshStart = false,
+            boardRevision = 1L,
+            nowMs = 1000L,
+        )
+        assertEquals(com.chevi.app.learn.LearnScreen.SYLLABUS, started.activeScreen)
+        assertTrue(started.boardPoints.isEmpty())
+        assertTrue(started.diagramFlow.contains("Ch15:"))
+
+        val taught = com.chevi.app.learn.LearnStore.computeUpdatedBoardState(
+            current = started,
+            chapterNumber = 2,
+            lessonTitle = "Chapter 2: Variables",
+            boardPointsRaw = "Primitive types|Casting",
+            liveExampleCode = "int x = 10;",
+            exampleWalkthrough = "Declares 32-bit int",
+            diagramTitle = "Types",
+            diagramFlow = "",
+            boardRevision = 2L,
+            nowMs = 2000L,
+        )
+        assertEquals(com.chevi.app.learn.LearnScreen.BLACKBOARD, taught.activeScreen)
+        assertEquals(2L, taught.boardRevision)
+        assertEquals(2, taught.boardPoints.size)
+        assertTrue(taught.diagramFlow.isNotBlank())
     }
 }

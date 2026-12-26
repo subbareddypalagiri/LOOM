@@ -414,7 +414,7 @@ class GeminiLlmClient : LlmClient {
                 )
             }
 
-            val genConfig = JSONObject().put("maxOutputTokens", 800)
+            val genConfig = JSONObject().put("maxOutputTokens", 2048)
             if (model.contains("2.5-flash")) {
                 genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", 0))
             }

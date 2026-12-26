@@ -2,15 +2,20 @@ package com.chevi.app.ui
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +33,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -55,6 +63,37 @@ object LoomPalette {
     val TextPrimary = Color(0xFFF8FAFC)
     val TextSecondary = Color(0xFF94A3B8)
     val Hairline = Color(0x14FFFFFF)
+
+    // Matte classroom chalkboard Z-axis tokens
+    val ChalkBg = Color(0xFF091310)
+    val ChalkBgEdge = Color(0xFF050B09)
+    val ChalkTray = Color(0xFF101D19)
+    val ChalkCodeBg = Color(0xFF040908)
+    val ChalkRimGold = Color(0x66E9C77B)
+    val ChalkRimSage = Color(0x2E5EEAD4)
+    val ChalkText = Color(0xFFF3F6F4)
+    val ChalkTextMuted = Color(0xFF9FB0A9)
+    val ChalkDustGrain = Color(0x09FFFFFF)
+    val ChalkGoldAccent = Color(0xFFF2D28B)
+    val ChalkMintAccent = Color(0xFF7BE8BE)
+    val ChalkDivider = Color(0x16D1FAE5)
+}
+
+fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource? = null,
+    pressedScale: Float = 0.97f,
+): Modifier = composed {
+    val src = interactionSource ?: remember { MutableInteractionSource() }
+    val pressed by src.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) pressedScale else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "press_scale",
+    )
+    this.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
 }
 
 @Composable

@@ -67,6 +67,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -138,6 +140,7 @@ class BudsService : Service() {
 
     @Volatile
     private var neuralSpeechGeneration: Long = 0L
+    private val liveToolMutex = Mutex()
     private var pendingConfirmation: PendingConfirmation? = null
     private var audioDeviceCb: AudioDeviceCallback? = null
     private var audioModeListener: Any? = null
@@ -555,6 +558,7 @@ class BudsService : Service() {
 
             val callStartedMs = System.currentTimeMillis()
             var loggedFirstAudio = false
+            var isLessonStreamActive = false
             var pendingLiveConfirmKey: String? = null
             var lastLiveToolKey: String? = null
             var lastLiveToolAtMs = 0L
@@ -620,6 +624,10 @@ class BudsService : Service() {
                                 appendChat(isUser = false, text = liveOutputTranscript.toString())
                                 liveOutputTranscript.clear()
                             }
+                            if (isLessonStreamActive) {
+                                com.chevi.app.learn.LearnStore.get(this@BudsService).finalizeLiveTranscript(interrupted = true)
+                                isLessonStreamActive = false
+                            }
                         }
 
                         is LiveServerEvent.InputTranscript -> {
@@ -637,6 +645,10 @@ class BudsService : Service() {
                             liveOutputTranscript.append(ev.text)
                             val a = liveOutputTranscript.toString().trim()
                             updateState { it.copy(lastAssistantText = a, partialUserText = "Live Call Active") }
+                            val learnStore = com.chevi.app.learn.LearnStore.get(this@BudsService)
+                            if (isLessonStreamActive || learnStore.isLessonTurnActive()) {
+                                learnStore.appendLiveTranscript(ev.text, replaceAll = false)
+                            }
                         }
 
                         is LiveServerEvent.TurnComplete -> {
@@ -650,40 +662,58 @@ class BudsService : Service() {
                                 updateState { it.copy(lastAssistantText = a) }
                                 liveOutputTranscript.clear()
                             }
+                            if (isLessonStreamActive || com.chevi.app.learn.LearnStore.get(this@BudsService).isLessonTurnActive()) {
+                                com.chevi.app.learn.LearnStore.get(this@BudsService).finalizeLiveTranscript(interrupted = false)
+                                isLessonStreamActive = false
+                            }
                         }
 
                         is LiveServerEvent.ToolCall -> {
-                            val def = toolRegistry.get(ev.name)
-                            val callKey = "${ev.name}:${ev.args}"
-                            val nowMs = System.currentTimeMillis()
-                            if (callKey == lastLiveToolKey && nowMs - lastLiveToolAtMs < 2200L) {
-                                geminiLiveClient.sendToolResponse(ev.id, ev.name, lastLiveToolResult)
-                            } else {
-                                val s = settingsStore.current()
-                                val forceStrict = SecurityGuard.shouldRequireStrictConfirmation(ev.name, s.strictActionGuard)
-                                val needsConfirm = def != null && def.shouldConfirm(ev.args) && (!s.fastMode || forceStrict)
-                                val result = if (needsConfirm && pendingLiveConfirmKey != callKey) {
-                                    pendingLiveConfirmKey = callKey
-                                    val prompt = def?.confirmationPrompt?.invoke(ev.args)
-                                        ?: "Confirm with the user before running ${ev.name}."
-                                    "CONFIRMATION_REQUIRED: Ask the user verbally '$prompt'. If they say yes, call ${ev.name} again with the exact same arguments."
-                                } else {
-                                    pendingLiveConfirmKey = null
-                                    withContext(Dispatchers.IO) {
-                                        toolRegistry.execute(this@BudsService, ev.name, ev.args)
-                                    }.also { res ->
-                                        lastLiveToolKey = callKey
-                                        lastLiveToolAtMs = System.currentTimeMillis()
-                                        lastLiveToolResult = res
+                            liveToolMutex.withLock {
+                                if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@withLock
+                                if (ev.name == "teach_on_board") {
+                                    if (liveOutputTranscript.isNotEmpty()) {
+                                        appendChat(isUser = false, text = liveOutputTranscript.toString().trim())
+                                        liveOutputTranscript.clear()
                                     }
+                                    isLessonStreamActive = true
+                                } else if (ev.name == "learn_start_course") {
+                                    isLessonStreamActive = false
                                 }
-                                if (isGenerationCurrent(myGen, liveSessionGeneration)) {
-                                    geminiLiveClient.sendToolResponse(ev.id, ev.name, result)
+                                val def = toolRegistry.get(ev.name)
+                                val callKey = "${ev.name}:${ev.args}"
+                                val nowMs = System.currentTimeMillis()
+                                if (callKey == lastLiveToolKey && nowMs - lastLiveToolAtMs < 2200L) {
+                                    geminiLiveClient.sendToolResponse(ev.id, ev.name, lastLiveToolResult)
+                                } else {
+                                    val s = settingsStore.current()
+                                    val forceStrict = SecurityGuard.shouldRequireStrictConfirmation(ev.name, s.strictActionGuard)
+                                    val needsConfirm = def != null && def.shouldConfirm(ev.args) && (!s.fastMode || forceStrict)
+                                    val result = if (needsConfirm && pendingLiveConfirmKey != callKey) {
+                                        pendingLiveConfirmKey = callKey
+                                        val prompt = def?.confirmationPrompt?.invoke(ev.args)
+                                            ?: "Confirm with the user before running ${ev.name}."
+                                        "CONFIRMATION_REQUIRED: Ask the user verbally '$prompt'. If they say yes, call ${ev.name} again with the exact same arguments."
+                                    } else {
+                                        pendingLiveConfirmKey = null
+                                        withContext(Dispatchers.IO) {
+                                            toolRegistry.execute(this@BudsService, ev.name, ev.args)
+                                        }.also { res ->
+                                            lastLiveToolKey = callKey
+                                            lastLiveToolAtMs = System.currentTimeMillis()
+                                            lastLiveToolResult = res
+                                        }
+                                    }
+                                    if (isGenerationCurrent(myGen, liveSessionGeneration)) {
+                                        geminiLiveClient.sendToolResponse(ev.id, ev.name, result)
+                                    }
                                 }
                             }
                         }
 
                         is LiveServerEvent.ClosedOrError -> {
+                            isLessonStreamActive = false
+                            com.chevi.app.learn.LearnStore.get(this@BudsService).finalizeLiveTranscript(interrupted = true)
                             val elapsed = (System.currentTimeMillis() - callStartedMs).coerceAtLeast(1000L)
                             usageTracker.recordTurn(elapsed)
                             stopLiveCall(error = if (ev.isError) ev.reason else null)
@@ -698,6 +728,7 @@ class BudsService : Service() {
         pendingReconnectJob?.cancel()
         pendingReconnectJob = null
         liveSessionGeneration++
+        com.chevi.app.learn.LearnStore.get(this).finalizeLiveTranscript(interrupted = true)
         geminiLiveClient.close()
         liveAudioEngine.stopAll()
         audioRouter.endVoiceInputAndRestoreMedia()
@@ -1108,9 +1139,14 @@ class BudsService : Service() {
     private fun handleBrainOutcome(outcome: BrainTurnOutcome) {
         when (outcome) {
                     is BrainTurnOutcome.Completed -> {
+                        val learnStore = com.chevi.app.learn.LearnStore.get(this)
                         if (outcome.fullReply.isNotBlank()) {
                             appendChat(isUser = false, text = outcome.fullReply)
+                            if (learnStore.isLessonTurnActive()) {
+                                learnStore.appendLiveTranscript(outcome.fullReply, replaceAll = true)
+                            }
                         }
+                        learnStore.finalizeLiveTranscript(interrupted = false)
                         updateState {
                             it.copy(
                                 lastAssistantText = outcome.fullReply,
@@ -1177,6 +1213,13 @@ class BudsService : Service() {
     }
 
     private fun handleStreamedSentence(sentence: String, lang: CheviLanguage, isFirstInTurn: Boolean) {
+        val learnStore = com.chevi.app.learn.LearnStore.get(this)
+        if (learnStore.isLessonTurnActive()) {
+            learnStore.appendLiveTranscript(
+                if (isFirstInTurn) sentence else " $sentence",
+                replaceAll = isFirstInTurn,
+            )
+        }
         updateState {
             it.copy(
                 phase = VoicePhase.SPEAKING,
@@ -1331,6 +1374,7 @@ class BudsService : Service() {
         pendingReconnectJob?.cancel()
         pendingReconnectJob = null
         liveSessionGeneration++
+        com.chevi.app.learn.LearnStore.get(this).finalizeLiveTranscript(interrupted = true)
         stopNeuralSpeech()
         if (::wakeAndShake.isInitialized) wakeAndShake.setWakePhrasePaused(true)
         activeTurnJob?.cancel()

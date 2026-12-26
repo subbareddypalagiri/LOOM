@@ -17,6 +17,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -268,9 +274,16 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
         }
     }
 
+    var isLearnFullscreen by remember { mutableStateOf(false) }
+
     LaunchedEffect(autoRequestMic) {
         if (autoRequestMic) {
             runWithVoicePermissions { BudsService.startTalk(ctx, "assist_retry") }
+        }
+    }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != 1 && isLearnFullscreen) {
+            isLearnFullscreen = false
         }
     }
 
@@ -278,55 +291,61 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
-                Column {
-                    HorizontalDivider(color = LoomPalette.Hairline, thickness = 1.dp)
-                    NavigationBar(containerColor = LoomPalette.NavObsidian) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = LoomPalette.GoldBright,
-                            selectedTextColor = LoomPalette.GoldBright,
-                            indicatorColor = LoomPalette.Gold.copy(alpha = 0.14f),
-                            unselectedIconColor = LoomPalette.TextSecondary,
-                            unselectedTextColor = LoomPalette.TextSecondary,
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 0,
-                            onClick = { selectedTab = 0 },
-                            icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                            label = { Text("Home", fontSize = 10.sp) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 1,
-                            onClick = { selectedTab = 1 },
-                            icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
-                            label = { Text("Learn", fontSize = 10.sp) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 2,
-                            onClick = { selectedTab = 2 },
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text("Settings", fontSize = 10.sp) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 3,
-                            onClick = {
-                                audioDiag = audioRouter.getDiagnostics()
-                                TriggerManager.refreshAssistantStatus(ctx)
-                                selectedTab = 3
-                            },
-                            icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = null) },
-                            label = { Text("Audio", fontSize = 10.sp) },
-                            colors = navColors,
-                        )
-                        NavigationBarItem(
-                            selected = selectedTab == 4,
-                            onClick = { selectedTab = 4 },
-                            icon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            label = { Text("Profile", fontSize = 10.sp) },
-                            colors = navColors,
-                        )
+                AnimatedVisibility(
+                    visible = !(selectedTab == 1 && isLearnFullscreen),
+                    enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(150)),
+                ) {
+                    Column {
+                        HorizontalDivider(color = LoomPalette.Hairline, thickness = 1.dp)
+                        NavigationBar(containerColor = LoomPalette.NavObsidian) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = LoomPalette.GoldBright,
+                                selectedTextColor = LoomPalette.GoldBright,
+                                indicatorColor = LoomPalette.Gold.copy(alpha = 0.14f),
+                                unselectedIconColor = LoomPalette.TextSecondary,
+                                unselectedTextColor = LoomPalette.TextSecondary,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                label = { Text("Home", fontSize = 10.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Default.MenuBook, contentDescription = "Learn") },
+                                label = { Text("Learn", fontSize = 10.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
+                                label = { Text("Settings", fontSize = 10.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = {
+                                    audioDiag = audioRouter.getDiagnostics()
+                                    TriggerManager.refreshAssistantStatus(ctx)
+                                    selectedTab = 3
+                                },
+                                icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = "Audio") },
+                                label = { Text("Audio", fontSize = 10.sp) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 4,
+                                onClick = { selectedTab = 4 },
+                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                                label = { Text("Profile", fontSize = 10.sp) },
+                                colors = navColors,
+                            )
+                        }
                     }
                 }
             },
@@ -365,6 +384,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onRunPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
                         onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
                         liveCallActive = serviceState.liveCallActive,
+                        onFullscreenChange = { isLearnFullscreen = it },
                     )
 
                     2 -> SettingsTab(
