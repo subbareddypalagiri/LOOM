@@ -63,14 +63,17 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Replay
@@ -673,7 +676,7 @@ private fun SubjectsSyllabusScreen(
                         val loaded = learnStore.loadMasterSyllabusForSubject(topic, state.preferredLanguage)
                         val firstCh = loaded.chapters.firstOrNull()
                         onRunPromptAndOpenBoard(
-                            "Start a complete Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size} with zero skipped topics. Teach Chapter 1 (${firstCh?.title ?: "Basics"}) immediately on the Blackboard using teach_on_board with live example and diagram.",
+                            "Start a complete Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size} with zero skipped topics. Immediately call teach_on_board for Chapter 1 (${firstCh?.title ?: "Basics"}) with RICH detailed content: 6-8 thorough board_points covering every subtopic (${firstCh?.keyTopics.orEmpty()}), a vivid real-life analogy, a full commented multi-line live_example + expected_output, step-by-step example_walkthrough, diagram_flow, diagram_search_query, and 1 practice_question.",
                         )
                     },
                     gradientColors = listOf(LoomPalette.Aqua, Color(0xFF2DD4BF)),
@@ -728,7 +731,7 @@ private fun SubjectsSyllabusScreen(
                     onClick = {
                         learnStore.selectChapter(ch.number, openBlackboard = true)
                         onRunPromptAndOpenBoard(
-                            "Teach Chapter ${ch.number}: ${ch.title} (covering: ${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} on the Blackboard using teach_on_board with live example and visual diagram.",
+                            "Teach Chapter ${ch.number}: ${ch.title} (covering ALL subtopics: ${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board with RICH detailed content: 6-8 thorough board_points, a real-life analogy, complete multi-line live_example + expected_output, step-by-step example_walkthrough, diagram_flow, diagram_search_query, and 1 practice_question.",
                         )
                     },
                 )
@@ -938,6 +941,13 @@ private fun ClassroomBlackboardScreen(
     val clipboard = LocalClipboardManager.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+    var zenMode by rememberSaveable { mutableStateOf(false) }
+    var textScaleStep by rememberSaveable { mutableIntStateOf(1) } // 0=14sp, 1=16sp, 2=18sp
+    val bodySizeSp = when (textScaleStep) {
+        0 -> 14f
+        2 -> 18f
+        else -> 16f
+    }
 
     val boardAnimKey = "${state.boardRevision}|${state.currentChapterNumber}|${state.lessonTitle}"
     var lastAnimatedKey by rememberSaveable { mutableStateOf("") }
@@ -1034,602 +1044,647 @@ private fun ClassroomBlackboardScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(LoomPalette.ChalkBgEdge),
+            .background(LoomPalette.ChalkBg),
     ) {
-        Surface(
-            shape = RoundedCornerShape(28.dp),
-            color = LoomPalette.ChalkBg,
-            shadowElevation = 18.dp,
-            border = BorderStroke(
-                1.2.dp,
-                Brush.verticalGradient(
-                    listOf(LoomPalette.ChalkRimGold, LoomPalette.ChalkRimSage, Color(0x0DFFFFFF)),
+        // Z1: Full wall-to-wall matte chalkboard ambient light + procedural chalk dust (NO small slide card frame)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        LoomPalette.Gold.copy(alpha = if (liveCallActive) glowAlpha else 0.04f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(w * 0.5f, h * 0.06f),
+                    radius = w * 0.9f,
                 ),
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Z1: Ambient chalkboard edge glow + subtle procedural chalk dust
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val w = size.width
-                    val h = size.height
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                LoomPalette.Gold.copy(alpha = if (liveCallActive) glowAlpha else 0.045f),
-                                Color.Transparent,
+                center = Offset(w * 0.5f, h * 0.06f),
+                radius = w * 0.9f,
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.Transparent, LoomPalette.ChalkBgEdge.copy(alpha = 0.35f)),
+                    center = Offset(w * 0.5f, h * 0.5f),
+                    radius = maxOf(w, h) * 0.85f,
+                ),
+            )
+            dustPoints.forEach { (nx, ny, r) ->
+                drawCircle(
+                    color = LoomPalette.ChalkDustGrain,
+                    radius = r,
+                    center = Offset(nx * w, ny * h),
+                )
+            }
+        }
+
+        // Z2: Fullscreen Edge-to-Edge Blackboard Content
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!zenMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .background(Color(0xBB060D0A))
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onBackToSyllabus() }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back to Syllabus",
+                            tint = LoomPalette.ChalkText,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "Syllabus",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LoomPalette.ChalkText,
+                            maxLines = 1,
+                        )
+                    }
+
+                    Text(
+                        text = if (state.chapters.isNotEmpty()) {
+                            "Ch ${state.currentChapterNumber}/${state.chapters.size} · ${state.preferredLanguage}"
+                        } else {
+                            state.preferredLanguage
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LoomPalette.GoldBright,
+                        maxLines = 1,
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { textScaleStep = (textScaleStep + 1) % 3 },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.FormatSize,
+                                contentDescription = "Resize board text",
+                                tint = LoomPalette.ChalkText,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = onStartLiveCall, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.Headphones,
+                                contentDescription = "Toggle Live Buds",
+                                tint = if (liveCallActive) LoomPalette.Emerald else LoomPalette.ChalkTextMuted,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = onRefreshDiagram, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.ImageSearch,
+                                contentDescription = "Fetch Reference Diagram",
+                                tint = LoomPalette.Aqua,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .graphicsLayer {
+                                        if (state.isFetchingDiagram) rotationZ = spinAngle
+                                    },
+                            )
+                        }
+                        IconButton(onClick = onPinToNotes, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.BookmarkAdd,
+                                contentDescription = "Save board to Notes",
+                                tint = LoomPalette.GoldBright,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        IconButton(onClick = { zenMode = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                Icons.Rounded.OpenInFull,
+                                contentDescription = "Expand full board",
+                                tint = LoomPalette.ChalkTextMuted,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = LoomPalette.ChalkDivider, thickness = 1.dp)
+            }
+
+            // Open Wall-to-Wall Blackboard Writing Canvas (tap anywhere while printing to finish instantly)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .clickable(
+                        indication = null,
+                        interactionSource = remember { MutableInteractionSource() },
+                    ) {
+                        if (!typingFinished) {
+                            skipAnimation = true
+                            activeStage = 1000
+                            visibleDiagramNodes = 200
+                            typingFinished = true
+                            lastAnimatedKey = boardAnimKey
+                        }
+                    }
+                    .padding(
+                        start = 18.dp,
+                        end = 18.dp,
+                        top = if (zenMode) 22.dp else 14.dp,
+                        bottom = if (zenMode) 36.dp else 72.dp,
+                    ),
+            ) {
+                val activeChapter = state.chapters.firstOrNull { it.number == state.currentChapterNumber }
+                val resolvedTitle = state.lessonTitle.ifBlank {
+                    activeChapter?.let { "Chapter ${it.number}: ${it.title}" }
+                        ?: state.courseTitle.ifBlank { "Classroom Blackboard" }
+                }
+
+                // Lesson Heading + Animated Chalk Underline
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = state.courseTitle.ifBlank { "CLASSROOM BLACKBOARD" }.uppercase(),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.08.em,
+                            color = LoomPalette.ChalkGoldAccent,
+                        )
+                        if (!typingFinished) {
+                            Text(
+                                text = "Printing on board... tap to finish",
+                                fontSize = 10.5.sp,
+                                color = LoomPalette.ChalkMintAccent,
+                            )
+                        }
+                    }
+
+                    LiveChalkTypeText(
+                        text = resolvedTitle,
+                        revealImmediate = skipAnimation || activeStage > 0,
+                        msPerGrapheme = 12L,
+                        showCursorWhileTyping = !typingFinished && activeStage == 0,
+                        style = TextStyle(
+                            fontSize = (bodySizeSp + 7f).sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.03).em,
+                            lineHeight = (bodySizeSp + 13f).sp,
+                            color = LoomPalette.ChalkText,
+                        ),
+                        onCompleted = {
+                            if (activeStage == 0) activeStage = 1
+                        },
+                    )
+
+                    val underlineFrac by animateFloatAsState(
+                        targetValue = if (state.boardPoints.isNotEmpty() || state.liveExampleCode.isNotBlank() || activeStage >= 1) 1f else 0.35f,
+                        animationSpec = tween(420, easing = FastOutSlowInEasing),
+                        label = "chalk_underline",
+                    )
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                    ) {
+                        val lineW = size.width * underlineFrac
+                        drawLine(
+                            brush = Brush.horizontalGradient(
+                                listOf(LoomPalette.ChalkGoldAccent, LoomPalette.Aqua.copy(alpha = 0.45f), Color.Transparent),
                             ),
-                            center = Offset(w * 0.5f, h * 0.08f),
-                            radius = w * 0.78f,
-                        ),
-                        center = Offset(w * 0.5f, h * 0.08f),
-                        radius = w * 0.78f,
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color.Transparent, LoomPalette.ChalkBgEdge.copy(alpha = 0.45f)),
-                            center = Offset(w * 0.5f, h * 0.5f),
-                            radius = maxOf(w, h) * 0.75f,
-                        ),
-                    )
-                    dustPoints.forEach { (nx, ny, r) ->
-                        drawCircle(
-                            color = LoomPalette.ChalkDustGrain,
-                            radius = r,
-                            center = Offset(nx * w, ny * h),
+                            start = Offset(0f, size.height / 2f),
+                            end = Offset(lineW, size.height / 2f),
+                            strokeWidth = 1.8.dp.toPx(),
                         )
                     }
                 }
 
-                // Z2: Top Bar + Scrollable Blackboard Writing Surface
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Minimal 56dp top chrome
-                    Row(
+                // Empty blackboard state
+                if (state.boardPoints.isEmpty() && state.liveExampleCode.isBlank() && state.diagramFlow.isBlank() && !state.isFetchingDiagram && cachedBmp == null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(vertical = 32.dp),
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = LoomPalette.ChalkTray.copy(alpha = 0.9f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                            modifier = Modifier
-                                .pressScale()
-                                .clickable { onBackToSyllabus() },
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = LoomPalette.ChalkGoldAccent,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        Text(
+                            text = if (activeChapter != null) {
+                                "Ready to teach Chapter ${activeChapter.number}: ${activeChapter.title}"
+                            } else {
+                                "Wear your buds and ask Loom to teach any subject"
+                            },
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LoomPalette.ChalkText,
+                        )
+                        Text(
+                            text = "Loom will write complete notes, analogy, live code example, walkthrough & diagrams directly on this board.",
+                            fontSize = 13.sp,
+                            color = LoomPalette.ChalkTextMuted,
+                        )
+                        LoomPrimaryPillButton(
+                            onClick = {
+                                if (activeChapter != null) onExplainAgain() else onQuickStartDefault()
+                            },
+                            gradientColors = listOf(LoomPalette.Gold, LoomPalette.GoldBright),
+                            modifier = Modifier.pressScale(),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back to Syllabus",
-                                    tint = LoomPalette.ChalkText,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Text(
-                                    text = "Syllabus",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = LoomPalette.ChalkText,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.06f),
-                            border = BorderStroke(1.dp, LoomPalette.ChalkDivider),
-                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = LoomPalette.AbyssalBg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (state.chapters.isNotEmpty()) {
-                                    "Ch ${state.currentChapterNumber}/${state.chapters.size} · ${state.preferredLanguage}"
-                                } else {
-                                    state.preferredLanguage
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LoomPalette.GoldBright,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                text = if (activeChapter != null) "Teach Ch ${activeChapter.number} Now" else "Start Java Course",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LoomPalette.AbyssalBg,
                             )
                         }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onStartLiveCall, modifier = Modifier.size(36.dp)) {
-                                Icon(
-                                    Icons.Rounded.Headphones,
-                                    contentDescription = "Toggle Live Buds",
-                                    tint = if (liveCallActive) LoomPalette.Emerald else LoomPalette.ChalkTextMuted,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                            IconButton(onClick = onRefreshDiagram, modifier = Modifier.size(36.dp)) {
-                                Icon(
-                                    Icons.Rounded.ImageSearch,
-                                    contentDescription = "Fetch Reference Diagram",
-                                    tint = LoomPalette.Aqua,
-                                    modifier = Modifier
-                                        .size(19.dp)
-                                        .graphicsLayer {
-                                            if (state.isFetchingDiagram) rotationZ = spinAngle
-                                        },
-                                )
-                            }
-                            IconButton(onClick = onPinToNotes, modifier = Modifier.size(36.dp)) {
-                                Icon(
-                                    Icons.Rounded.BookmarkAdd,
-                                    contentDescription = "Save board to Notes",
-                                    tint = LoomPalette.GoldBright,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
+                    }
+                } else {
+                    // 1. Visual Flow Diagram (clean inline canvas on the board)
+                    if (flows.isNotEmpty() && (skipAnimation || activeStage >= 1)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = state.diagramTitle.ifBlank { "CONCEPT FLOW DIAGRAM" }.uppercase(),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.06.em,
+                                color = LoomPalette.Aqua,
+                            )
+                            ChalkDiagramFlowCanvas(
+                                flows = flows,
+                                visibleNodeLimit = if (skipAnimation) 500 else visibleDiagramNodes,
+                            )
                         }
                     }
 
-                    HorizontalDivider(color = LoomPalette.ChalkDivider, thickness = 1.dp)
-
-                    // Open Blackboard Writing Canvas (tap anywhere while printing to finish instantly)
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .verticalScroll(scrollState)
-                            .clickable(
-                                indication = null,
-                                interactionSource = remember { MutableInteractionSource() },
-                            ) {
-                                if (!typingFinished) {
-                                    skipAnimation = true
-                                    activeStage = 1000
-                                    visibleDiagramNodes = 200
-                                    typingFinished = true
-                                    lastAnimatedKey = boardAnimKey
-                                }
-                            }
-                            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
-                    ) {
-                        val activeChapter = state.chapters.firstOrNull { it.number == state.currentChapterNumber }
-                        val resolvedTitle = state.lessonTitle.ifBlank {
-                            activeChapter?.let { "Chapter ${it.number}: ${it.title}" }
-                                ?: state.courseTitle.ifBlank { "Classroom Blackboard" }
-                        }
-
-                        // Lesson Heading + Animated Chalk Underline
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = state.courseTitle.ifBlank { "TEACHER BOARD" }.uppercase(),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.08.em,
-                                    color = LoomPalette.ChalkGoldAccent,
-                                )
-                                if (!typingFinished) {
-                                    Text(
-                                        text = "Writing... tap to finish",
-                                        fontSize = 10.sp,
-                                        color = LoomPalette.ChalkTextMuted,
-                                    )
-                                }
-                            }
-
-                            LiveChalkTypeText(
-                                text = resolvedTitle,
-                                revealImmediate = skipAnimation || activeStage > 0,
-                                msPerGrapheme = 14L,
-                                showCursorWhileTyping = !typingFinished && activeStage == 0,
-                                style = TextStyle(
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = (-0.03).em,
-                                    lineHeight = 28.sp,
-                                    color = LoomPalette.ChalkText,
-                                ),
-                                onCompleted = {
-                                    if (activeStage == 0) activeStage = 1
-                                },
-                            )
-
-                            val underlineFrac by animateFloatAsState(
-                                targetValue = if (state.boardPoints.isNotEmpty() || state.liveExampleCode.isNotBlank() || activeStage >= 1) 1f else 0.35f,
-                                animationSpec = tween(420, easing = FastOutSlowInEasing),
-                                label = "chalk_underline",
-                            )
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(3.dp),
-                            ) {
-                                val lineW = size.width * underlineFrac
-                                drawLine(
-                                    brush = Brush.horizontalGradient(
-                                        listOf(LoomPalette.ChalkGoldAccent, LoomPalette.Aqua.copy(alpha = 0.45f), Color.Transparent),
-                                    ),
-                                    start = Offset(0f, size.height / 2f),
-                                    end = Offset(lineW, size.height / 2f),
-                                    strokeWidth = 1.6.dp.toPx(),
-                                )
-                            }
-                        }
-
-                        // Live Earbuds Speech Chalk Ribbon (streams live as AI explains in earbuds!)
-                        AnimatedVisibility(visible = state.isTeachingLive || state.liveBoardTranscript.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = LoomPalette.ChalkTray,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.isTeachingLive) LoomPalette.Aqua.copy(alpha = 0.45f) else LoomPalette.ChalkDivider,
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    // 2. Internet Reference Diagram
+                    if (state.isFetchingDiagram || cachedBmp != null || state.internetSummary.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (state.isFetchingDiagram) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                        Text(
-                                            text = if (state.isTeachingLive) "LIVE VOICE EXPLANATION" else "SPOKEN RECAP",
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            letterSpacing = 0.06.em,
-                                            color = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
-                                        )
-                                    }
-                                    Text(
-                                        text = state.liveBoardTranscript.ifBlank { "Teacher is speaking in your earbuds and writing on the board..." },
-                                        fontSize = 13.sp,
-                                        lineHeight = 19.sp,
-                                        color = LoomPalette.ChalkText,
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = LoomPalette.Aqua,
+                                        modifier = Modifier.size(15.dp),
                                     )
-                                }
-                            }
-                        }
-
-                        // Empty blackboard state
-                        if (state.boardPoints.isEmpty() && state.liveExampleCode.isBlank() && state.diagramFlow.isBlank() && !state.isFetchingDiagram && cachedBmp == null) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = LoomPalette.ChalkGoldAccent,
-                                    modifier = Modifier.size(34.dp),
-                                )
-                                Text(
-                                    text = if (activeChapter != null) {
-                                        "Ready to teach Chapter ${activeChapter.number}: ${activeChapter.title}"
-                                    } else {
-                                        "Wear your buds and ask Loom to teach any subject"
-                                    },
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = LoomPalette.ChalkText,
-                                )
-                                Text(
-                                    text = "Loom will write chalk notes line-by-line, show live examples, and pull clear diagrams onto this board.",
-                                    fontSize = 12.5.sp,
-                                    color = LoomPalette.ChalkTextMuted,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    LoomPrimaryPillButton(
-                                        onClick = {
-                                            if (activeChapter != null) onExplainAgain() else onQuickStartDefault()
-                                        },
-                                        gradientColors = listOf(LoomPalette.Gold, LoomPalette.GoldBright),
-                                        modifier = Modifier.pressScale(),
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = LoomPalette.AbyssalBg, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(5.dp))
-                                        Text(
-                                            text = if (activeChapter != null) "Teach Ch ${activeChapter.number} Now" else "Start Java Course",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LoomPalette.AbyssalBg,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            // 1. Visual Flow Diagram Canvas
-                            if (flows.isNotEmpty() && (skipAnimation || activeStage >= 1)) {
-                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Text(
-                                        text = state.diagramTitle.ifBlank { "CONCEPT FLOW DIAGRAM" }.uppercase(),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.06.em,
+                                        text = "Fetching diagram from internet...",
+                                        fontSize = 12.sp,
                                         color = LoomPalette.Aqua,
                                     )
-                                    ChalkDiagramFlowCanvas(
-                                        flows = flows,
-                                        visibleNodeLimit = if (skipAnimation) 500 else visibleDiagramNodes,
-                                    )
                                 }
                             }
-
-                            // 2. Internet Reference Diagram Card
-                            if (state.isFetchingDiagram || cachedBmp != null || state.internetSummary.isNotBlank()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                                    if (state.isFetchingDiagram) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            CircularProgressIndicator(
-                                                strokeWidth = 2.dp,
-                                                color = LoomPalette.Aqua,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                            Text(
-                                                text = "Fetching diagram from Wikimedia / Wikipedia...",
-                                                fontSize = 11.5.sp,
-                                                color = LoomPalette.Aqua,
-                                            )
-                                        }
-                                    }
-                                    val readyBmp = cachedBmp
-                                    if (readyBmp != null) {
-                                        Surface(
-                                            shape = RoundedCornerShape(16.dp),
-                                            color = LoomPalette.ChalkTray,
-                                            border = BorderStroke(1.dp, LoomPalette.ChalkDivider),
+                            val readyBmp = cachedBmp
+                            if (readyBmp != null) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onZoomDiagram() },
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFFEDF2F0))
+                                            .padding(6.dp),
+                                    ) {
+                                        Image(
+                                            bitmap = readyBmp.asImageBitmap(),
+                                            contentDescription = state.diagramCaption,
+                                            contentScale = ContentScale.Fit,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .pressScale()
-                                                .clickable { onZoomDiagram() },
+                                                .heightIn(min = 130.dp, max = 230.dp),
+                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color(0xCC060A0E),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(4.dp),
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clip(RoundedCornerShape(12.dp))
-                                                        .background(Color(0xFFEDF2F0))
-                                                        .padding(6.dp),
-                                                ) {
-                                                    Image(
-                                                        bitmap = readyBmp.asImageBitmap(),
-                                                        contentDescription = state.diagramCaption,
-                                                        contentScale = ContentScale.Fit,
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .heightIn(min = 120.dp, max = 210.dp),
-                                                    )
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = Color(0xCC060A0E),
-                                                        modifier = Modifier
-                                                            .align(Alignment.BottomEnd)
-                                                            .padding(4.dp),
-                                                    ) {
-                                                        Row(
-                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                                        ) {
-                                                            Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = LoomPalette.TextPrimary, modifier = Modifier.size(13.dp))
-                                                            Text("Zoom", fontSize = 10.sp, color = LoomPalette.TextPrimary)
-                                                        }
-                                                    }
-                                                }
-                                                Text(
-                                                    text = state.diagramCaption.ifBlank { "Reference Diagram" },
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = LoomPalette.GoldBright,
-                                                )
-                                                if (state.internetSummary.isNotBlank()) {
-                                                    Text(
-                                                        text = state.internetSummary,
-                                                        fontSize = 12.sp,
-                                                        lineHeight = 18.sp,
-                                                        color = LoomPalette.ChalkTextMuted,
-                                                    )
-                                                }
+                                                Icon(Icons.Rounded.ZoomIn, contentDescription = null, tint = LoomPalette.TextPrimary, modifier = Modifier.size(13.dp))
+                                                Text("Zoom", fontSize = 10.sp, color = LoomPalette.TextPrimary)
                                             }
                                         }
-                                    } else if (state.internetSummary.isNotBlank()) {
+                                    }
+                                    Text(
+                                        text = state.diagramCaption.ifBlank { "Reference Diagram" },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LoomPalette.GoldBright,
+                                    )
+                                    if (state.internetSummary.isNotBlank()) {
                                         Text(
                                             text = state.internetSummary,
-                                            fontSize = 12.sp,
-                                            lineHeight = 18.sp,
+                                            fontSize = (bodySizeSp - 2.5f).sp,
+                                            lineHeight = (bodySizeSp + 3.5f).sp,
                                             color = LoomPalette.ChalkTextMuted,
                                         )
                                     }
                                 }
-                            }
-
-                            // 3. Sequentially Printed Chalk Notes
-                            if (state.boardPoints.isNotEmpty() && (skipAnimation || activeStage >= 2)) {
-                                HorizontalDivider(color = LoomPalette.ChalkDivider)
+                            } else if (state.internetSummary.isNotBlank()) {
                                 Text(
-                                    text = "CHALK NOTES",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.06.em,
-                                    color = LoomPalette.ChalkGoldAccent,
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    state.boardPoints.forEachIndexed { idx, pt ->
-                                        val myStage = 2 + idx
-                                        if (skipAnimation || activeStage >= myStage) {
-                                            Row(
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                verticalAlignment = Alignment.Top,
-                                            ) {
-                                                Text(
-                                                    text = "${idx + 1}.",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = LoomPalette.ChalkGoldAccent,
-                                                )
-                                                LiveChalkTypeText(
-                                                    text = pt,
-                                                    revealImmediate = skipAnimation || activeStage > myStage,
-                                                    msPerGrapheme = 11L,
-                                                    showCursorWhileTyping = !typingFinished && activeStage == myStage,
-                                                    style = TextStyle(
-                                                        fontSize = 14.sp,
-                                                        lineHeight = 21.sp,
-                                                        color = LoomPalette.ChalkText,
-                                                    ),
-                                                    modifier = Modifier.weight(1f),
-                                                    onCompleted = {
-                                                        if (activeStage == myStage) {
-                                                            activeStage = myStage + 1
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // 4. Live Code / Worked Example Chalk Well
-                            val codeStage = 2 + totalBullets
-                            if (hasCode && (skipAnimation || activeStage >= codeStage)) {
-                                HorizontalDivider(color = LoomPalette.ChalkDivider)
-                                LiveCodeChalkBlock(
-                                    code = state.liveExampleCode,
-                                    walkthrough = state.exampleWalkthrough,
-                                    revealImmediate = skipAnimation || activeStage > codeStage,
-                                    onCopy = {
-                                        clipboard.setText(AnnotatedString(state.liveExampleCode))
-                                        Toast.makeText(ctx, "Copied live example", Toast.LENGTH_SHORT).show()
-                                    },
-                                    onCompleted = {
-                                        activeStage = 1000
-                                        typingFinished = true
-                                        lastAnimatedKey = boardAnimKey
-                                    },
-                                )
-                            } else if (!hasCode && state.exampleWalkthrough.isNotBlank() && (skipAnimation || activeStage >= codeStage)) {
-                                HorizontalDivider(color = LoomPalette.ChalkDivider)
-                                Text(
-                                    text = "WALKTHROUGH",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = 0.06.em,
-                                    color = LoomPalette.ChalkMintAccent,
-                                )
-                                Text(
-                                    text = state.exampleWalkthrough,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 20.sp,
+                                    text = state.internetSummary,
+                                    fontSize = (bodySizeSp - 2.5f).sp,
+                                    lineHeight = (bodySizeSp + 3.5f).sp,
                                     color = LoomPalette.ChalkTextMuted,
                                 )
                             }
                         }
                     }
-                }
 
-                // Jump-to-Live floating pill when user scrolled up mid-printing
-                AnimatedVisibility(
-                    visible = !typingFinished && !nearBottom,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 18.dp, bottom = 84.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = LoomPalette.GoldBright,
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .pressScale()
-                            .clickable {
-                                scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
-                            },
-                    ) {
-                        Text(
-                            text = "Jump to Live ↓",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LoomPalette.AbyssalBg,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
-                }
-
-                // Z3: Floating Obsidian Classroom Action Dock
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = Color(0xF20B0F17),
-                    shadowElevation = 14.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.04f))),
-                    ),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    ) {
-                        DockIconAction(Icons.Rounded.Replay, "Explain", LoomPalette.ChalkText, onClick = onExplainAgain)
-                        DockIconAction(Icons.Rounded.Code, "Example", LoomPalette.Aqua, onClick = onMoreExample)
-                        DockIconAction(Icons.Rounded.Quiz, "Quiz", LoomPalette.GoldBright, onClick = onQuizMe)
-                        DockIconAction(
-                            icon = Icons.Rounded.EditNote,
-                            label = if (state.studentNotes.isNotEmpty()) "Notes(${state.studentNotes.size})" else "Notes",
-                            tint = LoomPalette.ChalkTextMuted,
-                            onClick = onOpenNotes,
-                        )
-                        if (state.chapters.isNotEmpty()) {
-                            Spacer(Modifier.width(4.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .height(42.dp)
-                                    .pressScale()
-                                    .clip(CircleShape)
-                                    .background(Brush.horizontalGradient(listOf(LoomPalette.Emerald, Color(0xFF22C55E))))
-                                    .clickable { onNextChapter() }
-                                    .padding(horizontal = 14.dp),
-                            ) {
+                    // 3. Real-Life Analogy (clean chalk accent line — no box)
+                    if (state.analogy.isNotBlank() && (skipAnimation || activeStage >= 2)) {
+                        HorizontalDivider(color = LoomPalette.ChalkDivider)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "REAL-LIFE ANALOGY",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.06.em,
+                                color = LoomPalette.GoldBright,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .heightIn(min = 24.dp)
+                                        .background(LoomPalette.GoldBright, CircleShape),
+                                )
                                 Text(
-                                    text = "Next →",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LoomPalette.AbyssalBg,
-                                    maxLines = 1,
-                                    softWrap = false,
+                                    text = state.analogy,
+                                    fontSize = bodySizeSp.sp,
+                                    lineHeight = (bodySizeSp + 7f).sp,
+                                    color = LoomPalette.ChalkGoldAccent,
                                 )
                             }
+                        }
+                    }
+
+                    // 4. Sequentially Printed Rich Chalk Notes
+                    if (state.boardPoints.isNotEmpty() && (skipAnimation || activeStage >= 2)) {
+                        HorizontalDivider(color = LoomPalette.ChalkDivider)
+                        Text(
+                            text = "KEY CONCEPTS & RULES",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.06.em,
+                            color = LoomPalette.ChalkGoldAccent,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            state.boardPoints.forEachIndexed { idx, pt ->
+                                val myStage = 2 + idx
+                                if (skipAnimation || activeStage >= myStage) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Text(
+                                            text = "${idx + 1}.",
+                                            fontSize = bodySizeSp.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LoomPalette.ChalkGoldAccent,
+                                        )
+                                        LiveChalkTypeText(
+                                            text = pt,
+                                            revealImmediate = skipAnimation || activeStage > myStage,
+                                            msPerGrapheme = 10L,
+                                            showCursorWhileTyping = !typingFinished && activeStage == myStage,
+                                            style = TextStyle(
+                                                fontSize = bodySizeSp.sp,
+                                                lineHeight = (bodySizeSp + 7.5f).sp,
+                                                color = LoomPalette.ChalkText,
+                                            ),
+                                            modifier = Modifier.weight(1f),
+                                            onCompleted = {
+                                                if (activeStage == myStage) {
+                                                    activeStage = myStage + 1
+                                                }
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Live Code / Worked Example + Output + Walkthrough
+                    val codeStage = 2 + totalBullets
+                    if (hasCode && (skipAnimation || activeStage >= codeStage)) {
+                        HorizontalDivider(color = LoomPalette.ChalkDivider)
+                        LiveCodeChalkBlock(
+                            code = state.liveExampleCode,
+                            expectedOutput = state.expectedOutput,
+                            walkthrough = state.exampleWalkthrough,
+                            fontSizeSp = bodySizeSp - 2f,
+                            revealImmediate = skipAnimation || activeStage > codeStage,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(state.liveExampleCode))
+                                Toast.makeText(ctx, "Copied live example", Toast.LENGTH_SHORT).show()
+                            },
+                            onCompleted = {
+                                activeStage = 1000
+                                typingFinished = true
+                                lastAnimatedKey = boardAnimKey
+                            },
+                        )
+                    } else if (!hasCode && state.exampleWalkthrough.isNotBlank() && (skipAnimation || activeStage >= codeStage)) {
+                        HorizontalDivider(color = LoomPalette.ChalkDivider)
+                        Text(
+                            text = "EXPLANATION WALKTHROUGH",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.06.em,
+                            color = LoomPalette.ChalkMintAccent,
+                        )
+                        Text(
+                            text = state.exampleWalkthrough,
+                            fontSize = bodySizeSp.sp,
+                            lineHeight = (bodySizeSp + 7f).sp,
+                            color = LoomPalette.ChalkTextMuted,
+                        )
+                    }
+
+                    // 6. Quick Practice Question right on the board
+                    if (state.practiceQuestion.isNotBlank() && typingFinished) {
+                        HorizontalDivider(color = LoomPalette.ChalkDivider)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "TRY THIS QUICK CHECK",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.06.em,
+                                color = LoomPalette.Aqua,
+                            )
+                            Text(
+                                text = state.practiceQuestion,
+                                fontSize = bodySizeSp.sp,
+                                lineHeight = (bodySizeSp + 7f).sp,
+                                color = LoomPalette.ChalkText,
+                            )
+                        }
+                    }
+
+                    // 7. Live Spoken Recap Chalk Lines (no heavy box border)
+                    AnimatedVisibility(visible = state.isTeachingLive || state.liveBoardTranscript.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            HorizontalDivider(color = LoomPalette.ChalkDivider)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = if (state.isTeachingLive) "SPEAKING ON BUDS..." else "SPOKEN EXPLANATION",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.06.em,
+                                    color = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
+                                )
+                            }
+                            Text(
+                                text = state.liveBoardTranscript.ifBlank { "Explaining in your earbuds..." },
+                                fontSize = (bodySizeSp - 1.5f).sp,
+                                lineHeight = (bodySizeSp + 5f).sp,
+                                color = LoomPalette.ChalkTextMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Jump-to-Live floating pill when user scrolled up mid-printing
+        AnimatedVisibility(
+            visible = !typingFinished && !nearBottom,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 68.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = LoomPalette.GoldBright,
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .pressScale()
+                    .clickable {
+                        scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+                    },
+            ) {
+                Text(
+                    text = "Jump to Live ↓",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LoomPalette.AbyssalBg,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+
+        // Exit Zen Full-Board pill when zenMode is on
+        if (zenMode) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xCC060D0A),
+                border = BorderStroke(1.dp, LoomPalette.ChalkDivider),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .pressScale()
+                    .clickable { zenMode = false },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Rounded.CloseFullscreen, contentDescription = "Show controls", tint = LoomPalette.ChalkText, modifier = Modifier.size(15.dp))
+                    Text("Controls", fontSize = 11.sp, color = LoomPalette.ChalkText)
+                }
+            }
+        }
+
+        // Z3: Slim Full-Width Docked Bottom Action Bar (leaves ~90% vertical board unobstructed!)
+        if (!zenMode) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color(0xF5060C09)),
+            ) {
+                HorizontalDivider(color = LoomPalette.ChalkDivider, thickness = 1.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    DockIconAction(Icons.Rounded.Replay, "Explain", LoomPalette.ChalkText, onClick = onExplainAgain)
+                    DockIconAction(Icons.Rounded.Code, "Example", LoomPalette.Aqua, onClick = onMoreExample)
+                    DockIconAction(Icons.Rounded.Quiz, "Quiz", LoomPalette.GoldBright, onClick = onQuizMe)
+                    DockIconAction(
+                        icon = Icons.Rounded.EditNote,
+                        label = if (state.studentNotes.isNotEmpty()) "Notes(${state.studentNotes.size})" else "Notes",
+                        tint = LoomPalette.ChalkTextMuted,
+                        onClick = onOpenNotes,
+                    )
+                    if (state.chapters.isNotEmpty()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(38.dp)
+                                .pressScale()
+                                .clip(CircleShape)
+                                .background(Brush.horizontalGradient(listOf(LoomPalette.Emerald, Color(0xFF22C55E))))
+                                .clickable { onNextChapter() }
+                                .padding(horizontal = 14.dp),
+                        ) {
+                            Text(
+                                text = "Next →",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LoomPalette.AbyssalBg,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
                     }
                 }
@@ -1750,7 +1805,9 @@ private fun graphemeEndIndices(text: String): IntArray {
 @Composable
 private fun LiveCodeChalkBlock(
     code: String,
+    expectedOutput: String,
     walkthrough: String,
+    fontSizeSp: Float,
     revealImmediate: Boolean,
     onCopy: () -> Unit,
     onCompleted: () -> Unit,
@@ -1781,55 +1838,68 @@ private fun LiveCodeChalkBlock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "LIVE EXAMPLE",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
+                text = "LIVE CODE EXAMPLE",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
                 letterSpacing = 0.06.em,
                 color = LoomPalette.ChalkMintAccent,
             )
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.06f),
+            Row(
                 modifier = Modifier
-                    .pressScale()
-                    .clickable { onCopy() },
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .clickable { onCopy() }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy code", tint = LoomPalette.ChalkMintAccent, modifier = Modifier.size(12.dp))
-                    Text("Copy", fontSize = 10.5.sp, color = LoomPalette.ChalkMintAccent)
-                }
+                Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy code", tint = LoomPalette.ChalkMintAccent, modifier = Modifier.size(12.dp))
+                Text("Copy", fontSize = 10.5.sp, color = LoomPalette.ChalkMintAccent)
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = LoomPalette.ChalkCodeBg,
-            border = BorderStroke(1.dp, LoomPalette.ChalkMintAccent.copy(alpha = 0.28f)),
-            modifier = Modifier.fillMaxWidth(),
+        // Open chalkboard code region with left emerald chalk bar (no bulky boxed borders)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LoomPalette.ChalkCodeBg.copy(alpha = 0.72f), RoundedCornerShape(8.dp)),
         ) {
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .heightIn(min = 36.dp)
+                    .background(LoomPalette.ChalkMintAccent),
+            )
             val displayedCode = lines.take(visibleLines).joinToString("\n")
             val cursor = if (visibleLines < lines.size) "\n▍" else ""
             Text(
                 text = displayedCode + cursor,
-                fontSize = 12.sp,
-                lineHeight = 18.5.sp,
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp + 6f).sp,
                 fontFamily = FontFamily.Monospace,
                 color = Color(0xFFD1FAE5),
                 modifier = Modifier
+                    .weight(1f)
                     .horizontalScroll(rememberScrollState())
-                    .padding(13.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
+        }
+
+        if (expectedOutput.isNotBlank() && visibleLines >= lines.size) {
+            Text(
+                text = "OUTPUT: $expectedOutput",
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp + 5f).sp,
+                fontFamily = FontFamily.Monospace,
+                color = LoomPalette.ChalkGoldAccent,
             )
         }
 
         if (walkthrough.isNotBlank() && visibleLines >= lines.size) {
             Text(
-                text = walkthrough,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
+                text = "Walkthrough: $walkthrough",
+                fontSize = (fontSizeSp + 1.5f).sp,
+                lineHeight = (fontSizeSp + 7.5f).sp,
                 color = LoomPalette.ChalkTextMuted,
             )
         }

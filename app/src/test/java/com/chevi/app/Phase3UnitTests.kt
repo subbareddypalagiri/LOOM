@@ -428,8 +428,11 @@ class Phase3UnitTests {
             chapterNumber = 2,
             lessonTitle = "Chapter 2: Variables",
             boardPointsRaw = "Primitive types|Casting",
-            liveExampleCode = "int x = 10;",
+            analogy = "Variables are labeled jars storing values.",
+            liveExampleCode = "int x = 10;\nSystem.out.println(x);",
+            expectedOutput = "10",
             exampleWalkthrough = "Declares 32-bit int",
+            practiceQuestion = "What is the bit width of an int in Java?",
             diagramTitle = "Types",
             diagramFlow = "",
             boardRevision = 2L,
@@ -438,6 +441,9 @@ class Phase3UnitTests {
         assertEquals(com.chevi.app.learn.LearnScreen.BLACKBOARD, taught.activeScreen)
         assertEquals(2L, taught.boardRevision)
         assertEquals(2, taught.boardPoints.size)
+        assertEquals("10", taught.expectedOutput)
+        assertTrue(taught.analogy.contains("jars"))
+        assertTrue(taught.practiceQuestion.contains("bit width"))
         assertTrue(taught.diagramFlow.isNotBlank())
     }
 }

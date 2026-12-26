@@ -349,7 +349,7 @@ class OpenAiCompatibleClient : LlmClient {
             return JSONObject()
                 .put("model", model)
                 .put("stream", true)
-                .put("max_tokens", 1500)
+                .put("max_tokens", 2500)
                 .put("messages", outMsgs)
                 .put("tools", openAiTools)
         }

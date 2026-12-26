@@ -45,12 +45,15 @@ object LearnTools {
         register(
             ToolDefinition(
                 name = "teach_on_board",
-                description = "Write a live classroom lesson onto Loom's fullscreen Blackboard: lesson heading, bullet points covering every subtopic of the chapter, live code/real-life example, walkthrough, box-arrow diagram_flow, and optional internet diagram fetch.",
+                description = "Write a complete, rich, textbook-grade classroom lesson onto Loom's fullscreen Blackboard: 6 to 8 detailed board_points covering every chapter subtopic, a real-world analogy, a multi-line live code example with expected output, step-by-step walkthrough, flow diagram, internet diagram query, and a quick practice question.",
                 properties = listOf(
                     ToolProp("lesson_title", "string", "Heading for the Blackboard e.g. 'Chapter 2: Variables, Data Types & Casting'"),
-                    ToolProp("board_points", "string", "Key teacher points covering all subtopics, separated by newlines or '|'"),
-                    ToolProp("live_example", "string", "Concrete live code snippet or worked real-world numerical example", required = false),
-                    ToolProp("example_walkthrough", "string", "Clear line-by-line or real-life analogy explaining the example", required = false),
+                    ToolProp("board_points", "string", "6 to 8 deep, thorough teaching points (definition, syntax, rules, edge cases, common pitfalls) covering EVERY subtopic, separated by newlines or '|'"),
+                    ToolProp("analogy", "string", "Clear everyday real-world analogy helping the student visualize the concept", required = false),
+                    ToolProp("live_example", "string", "Complete, well-commented multi-line runnable code or worked problem (6-18 lines)", required = false),
+                    ToolProp("expected_output", "string", "Exact console output or final step result of the live_example", required = false),
+                    ToolProp("example_walkthrough", "string", "Detailed line-by-line or step-by-step trace explaining how the live_example works", required = false),
+                    ToolProp("practice_question", "string", "1 quick practice check or interview question on this chapter", required = false),
                     ToolProp("diagram_title", "string", "Short diagram heading e.g. 'JVM Execution Pipeline'", required = false),
                     ToolProp("diagram_flow", "string", "Box-and-arrow flow drawn directly on the Blackboard, e.g. 'Source (.java) -> javac -> Bytecode (.class) -> JVM -> Output' (separate branches with ';')", required = false),
                     ToolProp("diagram_search_query", "string", "English search phrase to fetch a clean reference diagram from Wikimedia/Wikipedia", required = false),
@@ -65,8 +68,11 @@ object LearnTools {
                         chapterNumber = chNum,
                         lessonTitle = a.optString("lesson_title", ""),
                         boardPointsRaw = a.optString("board_points", ""),
+                        analogy = a.optString("analogy", ""),
                         liveExampleCode = a.optString("live_example", ""),
+                        expectedOutput = a.optString("expected_output", ""),
                         exampleWalkthrough = a.optString("example_walkthrough", ""),
+                        practiceQuestion = a.optString("practice_question", ""),
                         diagramTitle = a.optString("diagram_title", ""),
                         diagramFlow = a.optString("diagram_flow", ""),
                         diagramSearchQuery = a.optString("diagram_search_query", ""),
@@ -76,7 +82,7 @@ object LearnTools {
                     val subtopics = activeCh?.keyTopics?.takeIf { it.isNotBlank() }?.let { " | Required subtopics: $it" } ?: ""
                     val nextCh = updated.chapters.firstOrNull { !it.completed && it.number > updated.currentChapterNumber }
                     val nextHint = nextCh?.let { " | Next in order: Ch ${it.number} (${it.title})" } ?: ""
-                    "Blackboard updated (rev=${updated.boardRevision}): '${updated.lessonTitle}' with ${updated.boardPoints.size} chalk points$subtopics$nextHint. Explain this chapter crystal-clearly in ${updated.preferredLanguage} using the live example and ask if they want another example, a quick check question, or the next chapter."
+                    "Blackboard updated (rev=${updated.boardRevision}): '${updated.lessonTitle}' with ${updated.boardPoints.size} detailed chalk notes$subtopics$nextHint. Now explain this chapter warmly and clearly in ${updated.preferredLanguage} using the analogy and live example, then ask if they want another example or the next chapter."
                 },
             ),
         )

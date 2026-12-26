@@ -77,8 +77,11 @@ data class LearnBoardState(
     val currentChapterNumber: Int = 1,
     val lessonTitle: String = "",
     val boardPoints: List<String> = emptyList(),
+    val analogy: String = "",
     val liveExampleCode: String = "",
+    val expectedOutput: String = "",
     val exampleWalkthrough: String = "",
+    val practiceQuestion: String = "",
     val diagramTitle: String = "",
     val diagramFlow: String = "",
     val diagramImagePath: String = "",
@@ -900,8 +903,11 @@ class LearnStore private constructor(context: Context) {
         chapterNumber: Int?,
         lessonTitle: String,
         boardPointsRaw: String,
+        analogy: String = "",
         liveExampleCode: String,
+        expectedOutput: String = "",
         exampleWalkthrough: String,
+        practiceQuestion: String = "",
         diagramTitle: String,
         diagramFlow: String,
         diagramSearchQuery: String,
@@ -918,8 +924,11 @@ class LearnStore private constructor(context: Context) {
                 chapterNumber = chapterNumber,
                 lessonTitle = lessonTitle,
                 boardPointsRaw = boardPointsRaw,
+                analogy = analogy,
                 liveExampleCode = liveExampleCode,
+                expectedOutput = expectedOutput,
                 exampleWalkthrough = exampleWalkthrough,
+                practiceQuestion = practiceQuestion,
                 diagramTitle = diagramTitle,
                 diagramFlow = diagramFlow,
                 boardRevision = rev,
@@ -1041,11 +1050,55 @@ class LearnStore private constructor(context: Context) {
 
     fun selectChapter(chapterNumber: Int, openBlackboard: Boolean = false): LearnChapter? {
         val ch = _state.value.chapters.firstOrNull { it.number == chapterNumber } ?: return null
-        updateAndSave { cur ->
-            cur.copy(
-                currentChapterNumber = chapterNumber,
-                activeScreen = if (openBlackboard) LearnScreen.BLACKBOARD else cur.activeScreen,
-            )
+        val reqSeq = if (openBlackboard) ++activeDiagramRequestSeq else activeDiagramRequestSeq
+        val rev = if (openBlackboard) ++boardRevisionSeq else _state.value.boardRevision
+        val updated = updateAndSave { cur ->
+            val switchToNewChapter = chapterNumber != cur.currentChapterNumber || (cur.boardPoints.isEmpty() && cur.liveExampleCode.isBlank())
+            if (!openBlackboard) {
+                cur.copy(currentChapterNumber = chapterNumber)
+            } else if (switchToNewChapter) {
+                val subtopics = ch.keyTopics
+                    .split(Regex("[,·]"))
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() }
+                val starterPoints = if (subtopics.isNotEmpty()) {
+                    subtopics.map { "Core Subtopic — $it: Preparing detailed explanation, rules & examples..." }
+                } else {
+                    listOf("Topic Overview — ${ch.title}: Preparing complete classroom breakdown...")
+                }
+                cur.copy(
+                    currentChapterNumber = chapterNumber,
+                    activeScreen = LearnScreen.BLACKBOARD,
+                    lessonTitle = "Chapter ${ch.number}: ${ch.title}",
+                    boardPoints = starterPoints,
+                    analogy = "",
+                    liveExampleCode = "",
+                    expectedOutput = "",
+                    exampleWalkthrough = "Teacher is preparing detailed ${cur.preferredLanguage} notes, analogy & live code example...",
+                    practiceQuestion = "",
+                    diagramTitle = ch.title,
+                    diagramFlow = ch.defaultDiagramFlow,
+                    diagramImagePath = "",
+                    diagramImageUrl = "",
+                    diagramCaption = "",
+                    internetSummary = "",
+                    diagramStatus = "",
+                    boardRevision = rev,
+                    liveBoardTranscript = "",
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            } else {
+                cur.copy(
+                    currentChapterNumber = chapterNumber,
+                    activeScreen = LearnScreen.BLACKBOARD,
+                )
+            }
+        }
+        if (openBlackboard) {
+            val q = ch.defaultDiagramQuery.ifBlank { "${updated.courseTitle} ${ch.title}" }.trim()
+            if (q.isNotBlank() && updated.diagramImagePath.isBlank()) {
+                fetchDiagramAsync(q, chapterNumber, reqSeq)
+            }
         }
         return ch
     }
@@ -1151,8 +1204,11 @@ class LearnStore private constructor(context: Context) {
             .put("currentChapterNumber", state.currentChapterNumber)
             .put("lessonTitle", state.lessonTitle)
             .put("boardPoints", JSONArray(state.boardPoints))
+            .put("analogy", state.analogy)
             .put("liveExampleCode", state.liveExampleCode)
+            .put("expectedOutput", state.expectedOutput)
             .put("exampleWalkthrough", state.exampleWalkthrough)
+            .put("practiceQuestion", state.practiceQuestion)
             .put("diagramTitle", state.diagramTitle)
             .put("diagramFlow", state.diagramFlow)
             .put("diagramImagePath", state.diagramImagePath)
@@ -1235,8 +1291,11 @@ class LearnStore private constructor(context: Context) {
                 currentChapterNumber = root.optInt("currentChapterNumber", 1),
                 lessonTitle = root.optString("lessonTitle"),
                 boardPoints = points,
+                analogy = root.optString("analogy"),
                 liveExampleCode = root.optString("liveExampleCode"),
+                expectedOutput = root.optString("expectedOutput"),
                 exampleWalkthrough = root.optString("exampleWalkthrough"),
+                practiceQuestion = root.optString("practiceQuestion"),
                 diagramTitle = root.optString("diagramTitle"),
                 diagramFlow = root.optString("diagramFlow"),
                 diagramImagePath = root.optString("diagramImagePath"),
@@ -1309,8 +1368,11 @@ class LearnStore private constructor(context: Context) {
                 currentChapterNumber = activeChapterNum,
                 lessonTitle = "",
                 boardPoints = emptyList(),
+                analogy = "",
                 liveExampleCode = "",
+                expectedOutput = "",
                 exampleWalkthrough = "",
+                practiceQuestion = "",
                 diagramTitle = "$cleanSubject Complete Syllabus (${finalChapters.size} Chapters)",
                 diagramFlow = fullRoadmapFlow,
                 diagramImagePath = "",
@@ -1337,8 +1399,11 @@ class LearnStore private constructor(context: Context) {
             chapterNumber: Int?,
             lessonTitle: String,
             boardPointsRaw: String,
+            analogy: String = "",
             liveExampleCode: String,
+            expectedOutput: String = "",
             exampleWalkthrough: String,
+            practiceQuestion: String = "",
             diagramTitle: String,
             diagramFlow: String,
             boardRevision: Long,
@@ -1359,14 +1424,29 @@ class LearnStore private constructor(context: Context) {
                 !shouldResetPrev -> current.boardPoints
                 else -> emptyList()
             }
+            val finalAnalogy = when {
+                analogy.isNotBlank() -> analogy.trim()
+                !shouldResetPrev -> current.analogy
+                else -> ""
+            }
             val finalCode = when {
                 liveExampleCode.isNotBlank() -> liveExampleCode.trim()
                 !shouldResetPrev -> current.liveExampleCode
                 else -> ""
             }
+            val finalOutput = when {
+                expectedOutput.isNotBlank() -> expectedOutput.trim()
+                !shouldResetPrev -> current.expectedOutput
+                else -> ""
+            }
             val finalWalkthrough = when {
                 exampleWalkthrough.isNotBlank() -> exampleWalkthrough.trim()
                 !shouldResetPrev -> current.exampleWalkthrough
+                else -> ""
+            }
+            val finalPractice = when {
+                practiceQuestion.isNotBlank() -> practiceQuestion.trim()
+                !shouldResetPrev -> current.practiceQuestion
                 else -> ""
             }
             val finalDiagramFlow = when {
@@ -1385,8 +1465,11 @@ class LearnStore private constructor(context: Context) {
                 currentChapterNumber = chNum,
                 lessonTitle = finalTitle,
                 boardPoints = finalPoints,
+                analogy = finalAnalogy,
                 liveExampleCode = finalCode,
+                expectedOutput = finalOutput,
                 exampleWalkthrough = finalWalkthrough,
+                practiceQuestion = finalPractice,
                 diagramTitle = finalDiagramTitle,
                 diagramFlow = finalDiagramFlow,
                 diagramImagePath = if (shouldResetPrev) "" else current.diagramImagePath,
