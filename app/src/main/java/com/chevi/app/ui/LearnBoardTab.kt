@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -71,14 +72,18 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.ZoomIn
@@ -408,15 +413,41 @@ private fun SubjectsSyllabusScreen(
         label = "syllabus_progress",
     )
 
+    var selectedCategory by rememberSaveable { mutableStateOf("All") }
+    val categories = remember { listOf("All", "Core CS", "Languages", "AI & Data", "Cloud & Sec", "ECE") }
+
     val presetSpecs = remember {
         listOf(
-            SubjectPresetUi("Java", "OOP · JVM · Collections", Icons.Rounded.Code, LoomPalette.Aqua),
-            SubjectPresetUi("Python", "Core · Data · Async", Icons.Rounded.Terminal, LoomPalette.Emerald),
-            SubjectPresetUi("DSA", "Arrays · Graphs · DP", Icons.Rounded.AccountTree, LoomPalette.GoldBright),
-            SubjectPresetUi("SQL", "Joins · Indexes · ACID", Icons.Rounded.Storage, LoomPalette.Aqua),
-            SubjectPresetUi("Web / React", "HTML · JS · Hooks", Icons.Rounded.Language, LoomPalette.Gold),
-            SubjectPresetUi("System Design", "Scale · Cache · Kafka", Icons.Rounded.Architecture, LoomPalette.Coral),
+            // Languages
+            SubjectPresetUi("Java", "java", "OOP · JVM · Threads", "Languages", 15, Icons.Rounded.Code, LoomPalette.Aqua),
+            SubjectPresetUi("Python", "python", "Core · Data · Async", "Languages", 14, Icons.Rounded.Terminal, LoomPalette.Emerald),
+            SubjectPresetUi("C & C++", "c++", "Pointers · STL · RAII", "Languages", 14, Icons.Rounded.Code, LoomPalette.GoldBright),
+            SubjectPresetUi("Kotlin & Android", "kotlin", "Coroutines · Compose", "Languages", 12, Icons.Rounded.Terminal, LoomPalette.Emerald),
+            SubjectPresetUi("Web / React", "web / react", "HTML · JS · Hooks", "Languages", 14, Icons.Rounded.Language, LoomPalette.Gold),
+            // Core CS (B.Tech)
+            SubjectPresetUi("DSA", "dsa", "Arrays · Graphs · DP", "Core CS", 15, Icons.Rounded.AccountTree, LoomPalette.GoldBright),
+            SubjectPresetUi("Operating Systems", "operating systems", "Scheduling · Paging", "Core CS", 14, Icons.Rounded.Memory, LoomPalette.Coral),
+            SubjectPresetUi("Computer Networks", "computer networks", "TCP/IP · Routing · TLS", "Core CS", 14, Icons.Rounded.Hub, LoomPalette.Aqua),
+            SubjectPresetUi("SQL & DBMS", "sql", "Joins · Indexes · ACID", "Core CS", 12, Icons.Rounded.Storage, LoomPalette.Aqua),
+            SubjectPresetUi("COA", "coa", "Pipeline · Cache · RISC", "Core CS", 12, Icons.Rounded.Memory, LoomPalette.Gold),
+            SubjectPresetUi("Discrete Math & TOC", "discrete math", "DFA · CFG · Turing · NP", "Core CS", 13, Icons.Rounded.AccountTree, LoomPalette.GoldBright),
+            SubjectPresetUi("Compiler Design", "compiler design", "Lexer · LR · SSA · LLVM", "Core CS", 12, Icons.Rounded.Terminal, LoomPalette.Emerald),
+            SubjectPresetUi("Software Eng & LLD", "software engineering", "SOLID · Patterns · UML", "Core CS", 12, Icons.Rounded.Architecture, LoomPalette.Gold),
+            SubjectPresetUi("System Design", "system design", "Scale · Cache · Kafka", "Core CS", 12, Icons.Rounded.Architecture, LoomPalette.Coral),
+            // AI & Data
+            SubjectPresetUi("AI & ML", "machine learning", "Trees · SVM · Gradient", "AI & Data", 14, Icons.Rounded.Psychology, LoomPalette.Emerald),
+            SubjectPresetUi("Deep Learning & LLMs", "deep learning", "CNNs · Transformers · RAG", "AI & Data", 14, Icons.Rounded.AutoAwesome, LoomPalette.GoldBright),
+            // Cloud & Security
+            SubjectPresetUi("Cloud & Kubernetes", "kubernetes", "Docker · K8s · CI/CD", "Cloud & Sec", 13, Icons.Rounded.Cloud, LoomPalette.Aqua),
+            SubjectPresetUi("Cybersecurity", "cybersecurity", "Crypto · OWASP · PKI", "Cloud & Sec", 13, Icons.Rounded.Security, LoomPalette.Coral),
+            // ECE / Hardware
+            SubjectPresetUi("Digital & Embedded", "digital electronics", "K-Maps · ARM · RTOS", "ECE", 12, Icons.Rounded.Memory, LoomPalette.Gold),
         )
+    }
+
+    val filteredPresets = remember(selectedCategory) {
+        if (selectedCategory == "All") presetSpecs
+        else presetSpecs.filter { it.category == selectedCategory }
     }
 
     LazyColumn(
@@ -612,23 +643,67 @@ private fun SubjectsSyllabusScreen(
             }
         }
 
-        // 3. Curated Subjects Grid (2-column pairs, zero nested LazyGrid)
+        // 3. Curated B.Tech & Advanced Subjects Grid with Category Filters
         item(key = "preset_label") {
-            Text(
-                text = "PICK A SUBJECT (COMPLETE SYLLABUS)",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.06.em,
-                color = LoomPalette.TextSecondary,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "B.TECH & ADVANCED SUBJECTS (${filteredPresets.size})",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.06.em,
+                        color = LoomPalette.GoldMuted,
+                    )
+                    Text(
+                        text = "Tap any → Deep Syllabus",
+                        fontSize = 10.sp,
+                        color = LoomPalette.TextSecondary,
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
+                    categories.forEach { cat ->
+                        val picked = selectedCategory == cat
+                        Surface(
+                            shape = CircleShape,
+                            color = if (picked) LoomPalette.Gold.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.04f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (picked) LoomPalette.GoldBright.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.12f),
+                            ),
+                            modifier = Modifier
+                                .pressScale()
+                                .clickable { selectedCategory = cat },
+                        ) {
+                            Text(
+                                text = cat,
+                                fontSize = 11.sp,
+                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                color = if (picked) LoomPalette.GoldBright else LoomPalette.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
-        items(presetSpecs.chunked(2), key = { row -> row.joinToString { it.title } }) { pair ->
+        items(filteredPresets.chunked(2), key = { row -> "grid_${selectedCategory}_" + row.joinToString { it.title } }) { pair ->
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 pair.forEach { item ->
-                    val selected = state.courseTitle.contains(item.title, ignoreCase = true) ||
+                    val matchedTpl = remember(item.lookupKey) { MasterSyllabusCatalog.findTemplate(item.lookupKey) }
+                    val selected = (matchedTpl != null && state.courseTitle.equals(matchedTpl.displayTitle, ignoreCase = true)) ||
+                        subjectInput.equals(item.lookupKey, ignoreCase = true) ||
                         subjectInput.equals(item.title, ignoreCase = true)
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -639,16 +714,16 @@ private fun SubjectsSyllabusScreen(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(92.dp)
+                            .height(94.dp)
                             .pressScale()
                             .clickable {
                                 subjectInput = item.title
-                                learnStore.loadMasterSyllabusForSubject(item.title, state.preferredLanguage)
+                                learnStore.loadMasterSyllabusForSubject(item.lookupKey, state.preferredLanguage)
                             },
                     ) {
                         Column(
                             verticalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.padding(13.dp),
+                            modifier = Modifier.padding(12.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -659,21 +734,36 @@ private fun SubjectsSyllabusScreen(
                                     item.icon,
                                     contentDescription = item.title,
                                     tint = item.accent,
-                                    modifier = Modifier.size(19.dp),
+                                    modifier = Modifier.size(18.dp),
                                 )
-                                if (selected) {
-                                    Box(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = "${item.chapterCount} Ch",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (selected) LoomPalette.GoldBright else LoomPalette.TextSecondary,
                                         modifier = Modifier
-                                            .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(LoomPalette.GoldBright),
+                                            .background(Color.White.copy(alpha = 0.06f))
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
                                     )
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(LoomPalette.GoldBright),
+                                        )
+                                    }
                                 }
                             }
                             Column {
                                 Text(
                                     text = item.title,
-                                    fontSize = 14.5.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = LoomPalette.TextPrimary,
                                     maxLines = 1,
@@ -681,7 +771,7 @@ private fun SubjectsSyllabusScreen(
                                 )
                                 Text(
                                     text = item.subtitle,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     color = LoomPalette.TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -689,6 +779,9 @@ private fun SubjectsSyllabusScreen(
                             }
                         }
                     }
+                }
+                if (pair.size == 1) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -822,7 +915,10 @@ private fun SubjectsSyllabusScreen(
 
 private data class SubjectPresetUi(
     val title: String,
+    val lookupKey: String,
     val subtitle: String,
+    val category: String,
+    val chapterCount: Int,
     val icon: ImageVector,
     val accent: Color,
 )

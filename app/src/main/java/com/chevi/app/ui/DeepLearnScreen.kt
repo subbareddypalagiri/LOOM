@@ -34,11 +34,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
@@ -175,7 +175,7 @@ fun DeepLearnMasterclassScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                         ) {
-                            Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(13.dp))
+                            Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(13.dp))
                             Text("Board", fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = LoomPalette.Aqua)
                         }
                     }

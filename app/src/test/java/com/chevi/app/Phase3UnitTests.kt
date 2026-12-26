@@ -491,4 +491,65 @@ class Phase3UnitTests {
         assertEquals(1, parsedDeepDetail?.interviewQa?.size)
         assertEquals("ai", parsedDeepDetail?.source)
     }
+
+    @Test
+    fun btechSyllabusCatalog_all19SubjectsHaveFullChaptersAndDeepModules() {
+        val all = com.chevi.app.learn.MasterSyllabusCatalog.allTemplates()
+        assertEquals("Expected 19 complete B.Tech & Advanced subjects", 19, all.size)
+
+        // Unique IDs and zero alias collisions across all 19 subjects
+        val ids = all.map { it.id }
+        assertEquals("Duplicate subject IDs detected", ids.size, ids.toSet().size)
+        val seenAliases = mutableMapOf<String, String>()
+        all.forEach { tpl ->
+            assertTrue("Empty aliases for ${tpl.id}", tpl.aliases.isNotEmpty())
+            tpl.aliases.forEach { alias ->
+                val norm = alias.trim().lowercase()
+                val prev = seenAliases.put(norm, tpl.id)
+                assertTrue("Alias collision '$norm' between $prev and ${tpl.id}", prev == null)
+            }
+            // Strictly numbered 1..N with >= 12 chapters and zero blank metadata
+            assertTrue("${tpl.id} must have >= 12 chapters", tpl.chapters.size >= 12)
+            tpl.chapters.forEachIndexed { idx, ch ->
+                assertEquals("${tpl.id} chapter numbering gap", idx + 1, ch.number)
+                assertTrue("${tpl.id} ch${ch.number} title blank", ch.title.isNotBlank())
+                assertTrue("${tpl.id} ch${ch.number} keyTopics blank", ch.keyTopics.isNotBlank())
+                assertTrue("${tpl.id} ch${ch.number} diagramFlow blank", ch.defaultDiagramFlow.isNotBlank())
+                assertTrue("${tpl.id} ch${ch.number} diagramQuery blank", ch.defaultDiagramQuery.isNotBlank())
+
+                // Every single chapter across all 19 subjects must have deep sub-modules summing >= 45 min
+                val subs = com.chevi.app.learn.MasterDeepLearnCatalog.buildSubModules(tpl.displayTitle, ch)
+                assertTrue("${tpl.id} ch${ch.number} has < 5 deep sub-modules (${subs.size})", subs.size >= 5)
+                val mins = subs.sumOf { it.estimatedMinutes }
+                assertTrue("${tpl.id} ch${ch.number} total minutes < 45 ($mins)", mins >= 45)
+            }
+        }
+
+        // Verify tricky lookup disambiguation
+        assertEquals("java", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Java")?.id)
+        assertEquals("web_react", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("JavaScript")?.id)
+        assertEquals("c_cpp", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("C++")?.id)
+        assertEquals("operating_systems", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Operating Systems")?.id)
+        assertEquals("computer_networks", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Computer Networks")?.id)
+        assertEquals("coa", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("COA")?.id)
+        assertEquals("software_eng", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Software Engineering")?.id)
+        assertEquals("discrete_toc", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Discrete Math")?.id)
+        assertEquals("compiler_design", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Compiler Design")?.id)
+        assertEquals("ai_ml", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Machine Learning")?.id)
+        assertEquals("dl_genai", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Deep Learning")?.id)
+        assertEquals("cloud_devops", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Kubernetes")?.id)
+        assertEquals("cyber_crypto", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Cybersecurity")?.id)
+        assertEquals("digital_embedded", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Digital Electronics")?.id)
+        assertEquals("c_cpp", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Learn C++")?.id)
+        assertEquals("cloud_devops", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Docker Architecture")?.id)
+        assertEquals("python", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("JSON Parsing in Python")?.id)
+        assertEquals("compiler_design", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("Compiler")?.id)
+        assertEquals("web_react", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("CSS")?.id)
+        assertEquals("web_react", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate("HTML")?.id)
+
+        // Every single featuredPreset chip must resolve to a valid template
+        com.chevi.app.learn.MasterSyllabusCatalog.featuredPresets.forEach { preset ->
+            assertTrue("featuredPreset '$preset' failed to resolve!", com.chevi.app.learn.MasterSyllabusCatalog.findTemplate(preset) != null)
+        }
+    }
 }

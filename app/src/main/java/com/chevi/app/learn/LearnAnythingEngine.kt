@@ -229,10 +229,23 @@ object MasterSyllabusCatalog {
     val featuredPresets: List<String> = listOf(
         "Java",
         "Python",
+        "C & C++",
         "DSA",
+        "Operating Systems",
+        "Computer Networks",
         "SQL",
+        "COA",
+        "Discrete Math & TOC",
+        "Compiler Design",
+        "AI & ML",
+        "Deep Learning & GenAI",
         "Web / React",
         "System Design",
+        "Software Engineering",
+        "Cloud & Kubernetes",
+        "Cybersecurity",
+        "Kotlin & Android",
+        "Digital & Embedded",
     )
 
     private val templates: List<MasterSyllabusTemplate> = listOf(
@@ -323,7 +336,7 @@ object MasterSyllabusCatalog {
         MasterSyllabusTemplate(
             id = "web_react",
             displayTitle = "Web & React Development",
-            aliases = setOf("web", "react", "web / react", "frontend", "javascript", "js", "html css"),
+            aliases = setOf("web", "react", "web / react", "frontend", "javascript", "js", "html css", "html", "css"),
             chapters = listOf(
                 LearnChapter(1, "How the Web Works, DNS & HTTP", "Client-Server, DNS Lookup, HTTP Verbs, Status Codes, Headers", false, "Browser -> DNS Resolve -> TCP/TLS -> HTTP Request -> Server JSON/HTML", "HTTP client server architecture"),
                 LearnChapter(2, "Semantic HTML5 & Accessibility", "DOM Tree, Landmarks, Forms, ARIA Roles & Keyboard Nav", false, "Document -> Header / Main / Nav / Section -> Accessible DOM Nodes", "Document Object Model"),
@@ -344,7 +357,7 @@ object MasterSyllabusCatalog {
         MasterSyllabusTemplate(
             id = "system_design",
             displayTitle = "System Design",
-            aliases = setOf("system design", "hld", "architecture", "distributed systems"),
+            aliases = setOf("system design", "hld", "system architecture", "software architecture", "distributed systems"),
             chapters = listOf(
                 LearnChapter(1, "Requirements, Scale & Back-of-Envelope Math", "Functional vs Non-Functional, QPS, Storage, Bandwidth Estimation", false, "Users/DAU -> Peak QPS Estimate -> Storage & Bandwidth Budgets", "System architecture diagram"),
                 LearnChapter(2, "Networking, DNS, CDN & Load Balancing", "L4 vs L7 Load Balancers, Health Checks, Consistent Hashing", false, "Client -> DNS/CDN Edge -> L7 Load Balancer -> App Server Pool", "Load balancing network"),
@@ -379,7 +392,9 @@ object MasterSyllabusCatalog {
                 LearnChapter(12, "Testing, Debugging & Release Polish", "JUnit Unit Tests, Coroutine Testing, Signing & Optimization", false, "Pure Domain Helpers -> JUnit Assertions -> Green CI Build", "Unit testing cycle"),
             ),
         ),
-    )
+    ) + BTechCoreSystemsCatalog.templates + BTechAiTheoryCatalog.templates + BTechCloudSecEceCatalog.templates
+
+    fun allTemplates(): List<MasterSyllabusTemplate> = templates
 
     fun findTemplate(subject: String): MasterSyllabusTemplate? {
         val norm = subject.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -388,12 +403,14 @@ object MasterSyllabusCatalog {
         // Exact alias match first
         templates.firstOrNull { t -> t.aliases.any { it == norm } }?.let { return it }
 
-        // Word-boundary longest alias match so "javascript" never matches "java"
+        // Boundary-aware longest alias match so "javascript" never matches "java" and "c++" matches cleanly
         var bestTemplate: MasterSyllabusTemplate? = null
         var bestAliasLen = 0
         for (template in templates) {
             for (alias in template.aliases) {
-                val pattern = Regex("\\b${Regex.escape(alias)}\\b")
+                val startBoundary = if (alias.first().isLetterOrDigit()) "\\b" else "(?<![a-z0-9])"
+                val endBoundary = if (alias.last().isLetterOrDigit()) "\\b" else "(?![a-z0-9])"
+                val pattern = Regex("$startBoundary${Regex.escape(alias)}$endBoundary")
                 if (pattern.containsMatchIn(norm) && alias.length > bestAliasLen) {
                     bestAliasLen = alias.length
                     bestTemplate = template
@@ -1443,9 +1460,16 @@ object MasterDeepLearnCatalog {
         chapter: LearnChapter,
         completedKeys: Set<String> = emptySet(),
     ): List<DeepLearnSubModule> {
+        val matchedTemplate = MasterSyllabusCatalog.findTemplate(courseTitle)
         val raw = when {
-            courseTitle.contains("java", ignoreCase = true) && !courseTitle.contains("javascript", ignoreCase = true) ->
+            matchedTemplate?.id == "java" ||
+                (matchedTemplate == null && courseTitle.contains("java", ignoreCase = true) && !courseTitle.contains("javascript", ignoreCase = true)) ->
                 javaChapterModules(chapter.number, chapter)
+            matchedTemplate != null ->
+                BTechCoreSystemsCatalog.deepModules(matchedTemplate.id, chapter.number)
+                    ?: BTechAiTheoryCatalog.deepModules(matchedTemplate.id, chapter.number)
+                    ?: BTechCloudSecEceCatalog.deepModules(matchedTemplate.id, chapter.number)
+                    ?: genericMasterModules(courseTitle, chapter)
             else -> genericMasterModules(courseTitle, chapter)
         }
         return raw.mapIndexed { idx, spec ->
@@ -1482,15 +1506,15 @@ object MasterDeepLearnCatalog {
             m("6. var Inference, Constants (final) & Practice", 8, "Local var rules, final immutability, interview trick questions & dry-run trace"),
         )
         3 -> listOf(
-            m("1. Arithmetic, Unary & Compound Assignment", 8, "Integer vs float division, modulo sign rule, ++x vs x++ trace"),
-            m("2. Relational & Logical Short-Circuit Operators", 8, "&& vs &, || vs |, short-circuit safety with null checks"),
-            m("3. Bitwise & Shift Operators Deep Dive", 10, "AND/OR/XOR/NOT, <<, >>, >>>, even/odd & bitmask tricks"),
-            m("4. Ternary, instanceof & Assignment Chaining", 6, "Nested ternary readability, pattern matching instanceof"),
-            m("5. Operator Precedence, Associativity & Traps", 10, "Full precedence table, left-to-right evaluation, expression dry runs"),
+            m("1. Arithmetic, Unary & Compound Assignment", 9, "Integer vs float division, modulo sign rule, ++x vs x++ trace"),
+            m("2. Relational & Logical Short-Circuit Operators", 9, "&& vs &, || vs |, short-circuit safety with null checks"),
+            m("3. Bitwise & Shift Operators Deep Dive", 11, "AND/OR/XOR/NOT, <<, >>, >>>, even/odd & bitmask tricks"),
+            m("4. Ternary, instanceof & Assignment Chaining", 7, "Nested ternary readability, pattern matching instanceof"),
+            m("5. Operator Precedence, Associativity & Traps", 11, "Full precedence table, left-to-right evaluation, expression dry runs"),
         )
         4 -> listOf(
-            m("1. Console Output & Formatting (printf)", 7, "print vs println vs printf format specifiers, escape sequences"),
-            m("2. Scanner Input & The nextLine() Buffer Trap", 8, "Reading int/double/String safely, closing resources, BufferedReader contrast"),
+            m("1. Console Output & Formatting (printf)", 8, "print vs println vs printf format specifiers, escape sequences"),
+            m("2. Scanner Input & The nextLine() Buffer Trap", 9, "Reading int/double/String safely, closing resources, BufferedReader contrast"),
             m("3. if, else-if Ladders & Nested Conditions", 9, "Branch flowcharts, dangling-else trap, clean guard clauses"),
             m("4. Classic switch vs Modern Switch Expressions", 10, "Fall-through bug, break, arrow syntax (->), yield, enum/String switches"),
             m("5. Real-World Menu & Validation Practice Lab", 10, "ATM/Calculator branching trace, boundary conditions & interview Qs"),
@@ -1520,11 +1544,11 @@ object MasterDeepLearnCatalog {
             m("6. Classic Interview Array Patterns", 10, "Max/min, reverse in-place, prefix sum, two-pointer intro"),
         )
         8 -> listOf(
-            m("1. Why Strings Are Immutable in Java", 8, "Security, thread-safety, hashcode caching, pool sharing"),
+            m("1. Why Strings Are Immutable in Java", 9, "Security, thread-safety, hashcode caching, pool sharing"),
             m("2. String Constant Pool vs Heap Allocation", 10, "Literals vs new String(), intern(), == vs .equals()"),
             m("3. Essential String APIs & Edge Cases", 9, "substring, split, trim/strip, compareTo, indexOf, regex traps"),
-            m("4. StringBuilder & StringBuffer Internals", 9, "Mutable char/byte buffer, capacity doubling, loop concat O(n²) vs O(n)"),
-            m("5. Character Encoding, Immutability Lab & Qs", 8, "Anagram/palindrome trace, compact strings, top interview Qs"),
+            m("4. StringBuilder & StringBuffer Internals", 10, "Mutable char/byte buffer, capacity doubling, loop concat O(n²) vs O(n)"),
+            m("5. Character Encoding, Immutability Lab & Qs", 9, "Anagram/palindrome trace, compact strings, top interview Qs"),
         )
         9 -> listOf(
             m("1. Classes as Blueprints & Objects on Heap", 8, "State + behavior, reference variables, null references"),
@@ -1541,17 +1565,17 @@ object MasterDeepLearnCatalog {
             m("5. Upcasting, Downcasting & ClassCastException", 8, "Safe instanceof checks, final classes/methods, interview puzzles"),
         )
         11 -> listOf(
-            m("1. Abstraction Mindset: Hiding Implementation", 7, "Abstract classes vs concrete classes, partial contracts"),
+            m("1. Abstraction Mindset: Hiding Implementation", 8, "Abstract classes vs concrete classes, partial contracts"),
             m("2. Interfaces, Contracts & Multiple Implementation", 10, "public static final fields, default/static/private interface methods"),
-            m("3. Abstract Class vs Interface (When to Pick What)", 9, "Side-by-side matrix, diamond problem resolution in Java 8+"),
-            m("4. Enums, Constructors & Constant-Specific Logic", 8, "Type-safe constants, values(), EnumSet/EnumMap"),
-            m("5. Records, Sealed Classes & Modern Modeling", 8, "Immutable DTO records, exhaustive switch with sealed hierarchies"),
+            m("3. Abstract Class vs Interface (When to Pick What)", 10, "Side-by-side matrix, diamond problem resolution in Java 8+"),
+            m("4. Enums, Constructors & Constant-Specific Logic", 9, "Type-safe constants, values(), EnumSet/EnumMap"),
+            m("5. Records, Sealed Classes & Modern Modeling", 9, "Immutable DTO records, exhaustive switch with sealed hierarchies"),
         )
         12 -> listOf(
-            m("1. Throwable Hierarchy: Error vs Exception", 8, "Checked vs unchecked exceptions, runtime bugs vs recoverable failures"),
-            m("2. try-catch Control Flow & Multi-Catch Ordering", 9, "Specific before general, exception propagation up call stack"),
-            m("3. finally Block Guarantees & Return Traps", 8, "What happens when finally has return or throws"),
-            m("4. throw vs throws & Custom Domain Exceptions", 8, "Checked vs unchecked custom exceptions, preserving root cause"),
+            m("1. Throwable Hierarchy: Error vs Exception", 9, "Checked vs unchecked exceptions, runtime bugs vs recoverable failures"),
+            m("2. try-catch Control Flow & Multi-Catch Ordering", 10, "Specific before general, exception propagation up call stack"),
+            m("3. finally Block Guarantees & Return Traps", 9, "What happens when finally has return or throws"),
+            m("4. throw vs throws & Custom Domain Exceptions", 9, "Checked vs unchecked custom exceptions, preserving root cause"),
             m("5. try-with-Resources & Suppressed Exceptions", 9, "AutoCloseable, reverse closing order, best practices"),
         )
         13 -> listOf(
@@ -1562,11 +1586,11 @@ object MasterDeepLearnCatalog {
             m("5. Queue, Deque, PriorityQueue & Iteration Traps", 9, "ArrayDeque, heap priority queue, ConcurrentModificationException"),
         )
         14 -> listOf(
-            m("1. Modern File I/O (java.nio.file.Files)", 8, "Path, BufferedReader/Writer, reading/writing safely with UTF-8"),
+            m("1. Modern File I/O (java.nio.file.Files)", 9, "Path, BufferedReader/Writer, reading/writing safely with UTF-8"),
             m("2. Functional Interfaces & Lambda Expressions", 9, "Predicate, Function, Consumer, Supplier, method references (::)"),
             m("3. Streams Pipeline: Lazy Intermediate vs Terminal", 11, "filter/map/flatMap/sorted vs collect/reduce/count, single-use rule"),
             m("4. Collectors, groupingBy & Parallel Stream Risks", 9, "Real-world aggregation pipelines, when parallel hurts"),
-            m("5. Optional<T> Best Practices & Anti-Patterns", 7, "orElse vs orElseGet, avoiding .get() & null field anti-pattern"),
+            m("5. Optional<T> Best Practices & Anti-Patterns", 8, "orElse vs orElseGet, avoiding .get() & null field anti-pattern"),
         )
         15 -> listOf(
             m("1. Processes vs Threads & OS Scheduling", 8, "Shared heap vs per-thread stack, why concurrency is hard"),
