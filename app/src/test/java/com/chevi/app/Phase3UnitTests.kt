@@ -256,12 +256,23 @@ class Phase3UnitTests {
         val wakeMatch = WakeAndShakeEngine.parseWakePhraseCommand("Hey Loom open Instagram reels")
         assertEquals("hey loom", wakeMatch?.first)
         assertEquals("open instagram reels", wakeMatch?.second)
-        assertEquals("hey room", WakeAndShakeEngine.parseWakePhraseCommand("hey room play music")?.first)
+        assertEquals("ok loom", WakeAndShakeEngine.parseWakePhraseCommand("ok loom play music")?.first)
+        assertEquals(null, WakeAndShakeEngine.parseWakePhraseCommand("I went to a room nearby"))
 
         val shake = ShakeStateMachine()
-        assertFalse(shake.onAccelerometerSample(0f, 30f, 0f, 1000L))
-        assertTrue(shake.onAccelerometerSample(0f, 30f, 0f, 1300L))
-        assertFalse(shake.onAccelerometerSample(0f, 30f, 0f, 1700L)) // cooldown active
+        assertFalse(shake.onAccelerometerSample(0f, 31f, 0f, 1000L))
+        assertTrue(shake.onAccelerometerSample(0f, 31f, 0f, 1300L))
+        assertFalse(shake.onAccelerometerSample(0f, 31f, 0f, 1700L)) // cooldown active
+
+        val gate = com.chevi.app.audio.LiveSpeechGate()
+        assertFalse(gate.shouldTransmitPcm(rms = 120.0, nowMs = 1_000L, usingHeadset = true))
+        gate.markAiAudioPlayed(nowMs = 2_000L)
+        // Speaker echo (~600 RMS) during AI playback window is blocked!
+        assertFalse(gate.shouldTransmitPcm(rms = 600.0, nowMs = 2_100L, usingHeadset = false))
+        // Deliberate close barge-in (~2100 RMS) passes even during AI playback!
+        assertTrue(gate.shouldTransmitPcm(rms = 2100.0, nowMs = 2_200L, usingHeadset = false))
+        gate.clearAiAudioPlaying()
+        assertTrue(gate.shouldTransmitPcm(rms = 900.0, nowMs = 2_400L, usingHeadset = true))
 
         val missed = CallSessionRecord("Ravi", "missed", 1000L, 2000L, 0L)
         assertTrue(CallCoPilotManager.buildPostCallEarbudPrompt(missed).contains("missed a call from Ravi"))

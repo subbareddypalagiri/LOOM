@@ -23,10 +23,10 @@ import kotlin.math.sqrt
  * Pure state machine for double-shake detection with burst suppression and cooldown.
  */
 class ShakeStateMachine(
-    private val thresholdNetAccel: Float = 14.5f,
-    private val minGapBetweenPeaksMs: Long = 120L,
-    private val windowMs: Long = 1000L,
-    private val cooldownMs: Long = 3500L,
+    private val thresholdNetAccel: Float = 20.0f,
+    private val minGapBetweenPeaksMs: Long = 160L,
+    private val windowMs: Long = 950L,
+    private val cooldownMs: Long = 4000L,
 ) {
     private var firstPeakAtMs = 0L
     private var lastPeakAtMs = 0L
@@ -248,8 +248,7 @@ class WakeAndShakeEngine(
     companion object {
         private val WAKE_PREFIXES = listOf(
             "hey loom", "ok loom", "okay loom", "hi loom", "hello loom",
-            "hay loom", "he loom", "a loom", "hey room", "hey lum",
-            "hey luma", "hey lune", "hey chevi", "ok chevi", "heyroom",
+            "hay loom", "hey chevi", "ok chevi",
             "హే లూమ్", "ఓకే లూమ్", "హలో లూమ్",
         )
 

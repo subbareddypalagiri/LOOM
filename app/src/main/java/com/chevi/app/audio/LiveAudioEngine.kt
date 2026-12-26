@@ -20,14 +20,78 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
+ * Adaptive echo + background-noise gate for full-duplex Gemini Live capture:
+ * - Suppresses ambient fan/room hum (which otherwise causes cloud VAD phantom words).
+ * - Raises the speech bar while the AI is actively speaking (plus echo tail) so speaker
+ *   bleed never triggers self-reply loops, while deliberate louder user speech still barges in.
+ */
+class LiveSpeechGate(
+    private val minIdleRms: Double = 420.0,
+    private val speakerBargeInRms: Double = 1650.0,
+    private val headsetBargeInRms: Double = 900.0,
+    private val hangoverMs: Long = 850L,
+    private val echoTailMs: Long = 450L,
+) {
+    private var noiseFloor = 160.0
+    private var calibFrames = 0
+    private var lastSpeechAtMs = 0L
+
+    @Volatile
+    private var aiPlayingUntilMs = 0L
+
+    fun markAiAudioPlayed(nowMs: Long = System.currentTimeMillis()) {
+        aiPlayingUntilMs = max(aiPlayingUntilMs, nowMs + echoTailMs)
+    }
+
+    fun clearAiAudioPlaying() {
+        aiPlayingUntilMs = 0L
+    }
+
+    fun isAiEchoWindowActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        nowMs <= aiPlayingUntilMs
+
+    fun shouldTransmitPcm(
+        rms: Double,
+        nowMs: Long,
+        usingHeadset: Boolean,
+    ): Boolean {
+        val aiWindow = isAiEchoWindowActive(nowMs)
+        if (!aiWindow && calibFrames < 8) {
+            noiseFloor = ((noiseFloor * calibFrames) + rms.coerceAtMost(900.0)) / (calibFrames + 1)
+            calibFrames++
+        }
+
+        val threshold = if (aiWindow) {
+            max(
+                if (usingHeadset) headsetBargeInRms else speakerBargeInRms,
+                noiseFloor * 3.8,
+            )
+        } else {
+            max(minIdleRms, noiseFloor * 2.5)
+        }
+
+        if (rms >= threshold) {
+            lastSpeechAtMs = nowMs
+            // Adapt noise floor slowly only when clearly silent elsewhere.
+            return true
+        }
+        if (!aiWindow && rms < minIdleRms && rms < noiseFloor * 2.0) {
+            noiseFloor = (noiseFloor * 0.96) + (rms * 0.04)
+        }
+        return !aiWindow && lastSpeechAtMs > 0L && (nowMs - lastSpeechAtMs) <= hangoverMs
+    }
+}
+
+/**
  * Full-duplex low-latency PCM audio engine for Gemini Live:
- * - Captures 16kHz mono PCM16 frames (~40ms) with optional AcousticEchoCanceler
+ * - Captures 16kHz mono PCM16 frames (~100ms) with AcousticEchoCanceler + LiveSpeechGate
  * - Plays 24kHz mono PCM16 audio streamed back from Gemini with instant flush on barge-in
  */
 class LiveAudioEngine {
     private var audioTrack: AudioTrack? = null
     private var captureJob: Job? = null
     private val trackLock = Any()
+    private val speechGate = LiveSpeechGate()
 
     @Volatile
     private var muted = false
@@ -77,6 +141,9 @@ class LiveAudioEngine {
 
     fun writePlaybackPcm(pcm24k: ByteArray) {
         if (pcm24k.isEmpty()) return
+        // Duration in ms for 24kHz mono PCM16 (48 bytes/ms), capped safely per chunk.
+        val chunkDurationMs = (pcm24k.size / 48L).coerceIn(40L, 1200L)
+        speechGate.markAiAudioPlayed(System.currentTimeMillis() + chunkDurationMs)
         synchronized(trackLock) {
             val track = audioTrack ?: return
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -90,6 +157,7 @@ class LiveAudioEngine {
      * Immediately drops buffered AI voice audio when the user barges in.
      */
     fun flushPlayback() {
+        speechGate.clearAiAudioPlaying()
         synchronized(trackLock) {
             val track = audioTrack ?: return
             runCatching {
@@ -139,7 +207,7 @@ class LiveAudioEngine {
             }
 
             var aec: AcousticEchoCanceler? = null
-            if (useVoiceCommSource && AcousticEchoCanceler.isAvailable()) {
+            if (AcousticEchoCanceler.isAvailable()) {
                 aec = runCatching {
                     AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
                 }.getOrNull()
@@ -147,6 +215,7 @@ class LiveAudioEngine {
 
             // 100ms frames = 1600 samples = 3200 bytes at 16kHz PCM16 (optimal for Gemini Live VAD)
             val chunkBytes = ByteArray(3200)
+            val silenceFrame = ByteArray(3200)
             var frameCount = 0
             try {
                 recorder.startRecording()
@@ -166,14 +235,30 @@ class LiveAudioEngine {
                     }
 
                     val rms = computeRmsFromLeBytes(chunkBytes, read)
-                    val rmsDb = (20.0 * log10(max(1.0, rms) / 300.0)).toFloat().coerceIn(-2f, 12f)
+                    val nowMs = System.currentTimeMillis()
+                    val transmitVoice = speechGate.shouldTransmitPcm(
+                        rms = rms,
+                        nowMs = nowMs,
+                        usingHeadset = useVoiceCommSource,
+                    )
+                    val rmsDb = if (transmitVoice) {
+                        (20.0 * log10(max(1.0, rms) / 300.0)).toFloat().coerceIn(-2f, 12f)
+                    } else {
+                        -2f
+                    }
                     onRms(rmsDb)
                     frameCount++
                     if (frameCount % 500 == 0) {
-                        CheviLogger.i("LiveAudio", "Mic streaming chunk #$frameCount rms=${rms.toInt()}")
+                        CheviLogger.i("LiveAudio", "Mic streaming chunk #$frameCount rms=${rms.toInt()} tx=$transmitVoice")
                     }
 
-                    val slice = if (read == chunkBytes.size) chunkBytes.copyOf() else chunkBytes.copyOf(read)
+                    val slice = if (transmitVoice) {
+                        if (read == chunkBytes.size) chunkBytes.copyOf() else chunkBytes.copyOf(read)
+                    } else {
+                        // Send pure digital zero silence when room hum / echo is gated out
+                        // so Gemini Server VAD cleanly detects silence without hallucinating words.
+                        if (read == silenceFrame.size) silenceFrame else ByteArray(read)
+                    }
                     onPcmChunk16k(slice)
                 }
             } catch (e: Exception) {

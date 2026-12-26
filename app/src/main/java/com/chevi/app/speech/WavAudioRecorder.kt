@@ -128,10 +128,10 @@ class WavAudioRecorder {
                     continue
                 }
 
-                val threshold = max(360.0, noiseFloor * 2.35)
+                val threshold = max(480.0, noiseFloor * 2.75)
                 if (rms > threshold) {
                     speechFrames++
-                    if (speechFrames >= 2) {
+                    if (speechFrames >= 3) {
                         speechStarted = true
                         lastSpeechAt = now
                     }

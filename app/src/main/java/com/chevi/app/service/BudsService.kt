@@ -143,6 +143,8 @@ class BudsService : Service() {
     private var audioModeListener: Any? = null
     private var wasBudsConnected = false
     private var greetedThisConnection = false
+    private var lastBudsDisconnectedAtMs = 0L
+    private var lastGreetedAtMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -202,15 +204,19 @@ class BudsService : Service() {
         wasBudsConnected = audioRouter.isEarbudsConnected()
         audioDeviceCb = audioRouter.registerDeviceCallback {
             val nowConnected = audioRouter.isEarbudsConnected()
+            val nowMs = System.currentTimeMillis()
             if (nowConnected && !wasBudsConnected) {
                 wasBudsConnected = true
-                greetedThisConnection = false
+                // Only treat as a fresh earbuds connect if disconnected continuously for >= 6s.
+                if (lastBudsDisconnectedAtMs > 0L && (nowMs - lastBudsDisconnectedAtMs) >= 6000L) {
+                    greetedThisConnection = false
+                }
                 audioRouter.refreshBluetoothProfileName {
                     greetUserOnBudsConnect()
                 }
-            } else if (!nowConnected) {
+            } else if (!nowConnected && wasBudsConnected) {
                 wasBudsConnected = false
-                greetedThisConnection = false
+                lastBudsDisconnectedAtMs = nowMs
             }
         }
         registerAudioModeObserver()
@@ -227,17 +233,20 @@ class BudsService : Service() {
     }
 
     private fun greetUserOnBudsConnect() {
-        if (greetedThisConnection || !audioRouter.isEarbudsConnected()) return
+        val nowMs = System.currentTimeMillis()
+        if (greetedThisConnection || (lastGreetedAtMs > 0L && nowMs - lastGreetedAtMs < 60_000L)) return
+        if (!audioRouter.isEarbudsConnected()) return
         if (_uiState.value.phase != VoicePhase.IDLE) return
         if (isBusyWithExternalCall()) return
         greetedThisConnection = true
+        lastGreetedAtMs = nowMs
         val s = settingsStore.current()
         val diag = audioRouter.getDiagnostics()
-        val budsLabel = diag.connectedBudsName ?: "Your earbuds"
+        val budsLabel = diag.connectedBudsName ?: "Earbuds"
         val greeting = if (s.userName.isNotBlank()) {
-            "Welcome ${s.userName}! $budsLabel connected. Tap anytime to talk."
+            "Hey ${s.userName}, $budsLabel connected."
         } else {
-            "Welcome! $budsLabel connected. Tap anytime to talk."
+            "$budsLabel connected."
         }
         CheviLogger.i("BudsService", "Speaking welcome greeting: $greeting")
         updateState { it.copy(lastAssistantText = greeting) }
@@ -567,9 +576,9 @@ class BudsService : Service() {
                             val greetPrompt = if (!initialPrompt.isNullOrBlank()) {
                                 initialPrompt
                             } else if (settings.userName.isNotBlank()) {
-                                "Say a super short 1-sentence lively greeting to ${settings.userName} and ask how they're doing."
+                                "Say only 'Hey ${settings.userName}, ready.' and wait silently for their command — no questions."
                             } else {
-                                "Say a super short 1-sentence lively greeting and ask what's up."
+                                "Say only 'Ready.' and wait silently for the user's command — no questions."
                             }
                             geminiLiveClient.sendClientText(greetPrompt)
                             liveAudioEngine.startCapture(

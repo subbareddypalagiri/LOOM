@@ -67,6 +67,16 @@ object GeminiLiveProtocol {
             )
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
+            .put(
+                "realtimeInputConfig",
+                JSONObject().put(
+                    "automaticActivityDetection",
+                    JSONObject()
+                        .put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
+                        .put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                        .put("silenceDurationMs", 750),
+                ),
+            )
 
         if (functionDeclarations.length() > 0) {
             setup.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functionDeclarations)))
