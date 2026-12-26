@@ -1466,7 +1466,9 @@ object MasterDeepLearnCatalog {
                 (matchedTemplate == null && courseTitle.contains("java", ignoreCase = true) && !courseTitle.contains("javascript", ignoreCase = true)) ->
                 javaChapterModules(chapter.number, chapter)
             matchedTemplate != null ->
-                BTechCoreSystemsCatalog.deepModules(matchedTemplate.id, chapter.number)
+                CoreLanguagesSubChaptersA.deepModules(matchedTemplate.id, chapter.number)
+                    ?: CoreLanguagesSubChaptersB.deepModules(matchedTemplate.id, chapter.number)
+                    ?: BTechCoreSystemsCatalog.deepModules(matchedTemplate.id, chapter.number)
                     ?: BTechAiTheoryCatalog.deepModules(matchedTemplate.id, chapter.number)
                     ?: BTechCloudSecEceCatalog.deepModules(matchedTemplate.id, chapter.number)
                     ?: genericMasterModules(courseTitle, chapter)
@@ -2037,7 +2039,11 @@ class LearnStore private constructor(context: Context) {
         return sb.toString()
     }
 
-    fun openDeepLearnChapter(chapterNumber: Int, autoStartFirst: Boolean = true) {
+    fun openDeepLearnChapter(
+        chapterNumber: Int,
+        autoStartFirst: Boolean = true,
+        initialSubIndex: Int? = null,
+    ) {
         val cur = _state.value
         val ch = cur.chapters.firstOrNull { it.number == chapterNumber }
             ?: cur.chapters.firstOrNull()
@@ -2048,7 +2054,9 @@ class LearnStore private constructor(context: Context) {
         subs.forEach { sub ->
             loadCachedDeepDetail(course, ch.number, sub.index)?.let { cachedDetails[sub.index] = it }
         }
-        val firstIncomplete = subs.firstOrNull { !it.completed }?.index ?: 0
+        val startIndex = initialSubIndex?.coerceIn(0, (subs.size - 1).coerceAtLeast(0))
+            ?: subs.firstOrNull { !it.completed }?.index
+            ?: 0
         val totalMins = subs.sumOf { it.estimatedMinutes }
 
         updateAndSave { st ->
@@ -2060,7 +2068,7 @@ class LearnStore private constructor(context: Context) {
                     chapterTitle = ch.title,
                     totalMinutes = totalMins,
                     subModules = subs,
-                    activeSubModuleIndex = firstIncomplete,
+                    activeSubModuleIndex = startIndex,
                     detailsByIndex = cachedDetails,
                     loadingSubModuleIndex = null,
                     error = "",
@@ -2068,8 +2076,8 @@ class LearnStore private constructor(context: Context) {
                 updatedAtMs = System.currentTimeMillis(),
             )
         }
-        if (autoStartFirst && firstIncomplete !in cachedDetails) {
-            generateDeepLearnDetailAsync(ch.number, firstIncomplete)
+        if (autoStartFirst && startIndex !in cachedDetails) {
+            generateDeepLearnDetailAsync(ch.number, startIndex)
         }
     }
 
@@ -2102,8 +2110,15 @@ class LearnStore private constructor(context: Context) {
         } else {
             subIndex
         }
+        val allSubsDone = updatedSubs.isNotEmpty() && updatedSubs.all { it.completed }
         updateAndSave { cur ->
+            val updatedChapters = if (allSubsDone) {
+                cur.chapters.map { if (it.number == dl.chapterNumber) it.copy(completed = true) else it }
+            } else {
+                cur.chapters
+            }
             cur.copy(
+                chapters = updatedChapters,
                 completedDeepSubKeys = nextKeys,
                 deepLearn = cur.deepLearn.copy(
                     subModules = updatedSubs,

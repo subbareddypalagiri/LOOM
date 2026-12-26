@@ -517,11 +517,20 @@ class Phase3UnitTests {
                 assertTrue("${tpl.id} ch${ch.number} diagramFlow blank", ch.defaultDiagramFlow.isNotBlank())
                 assertTrue("${tpl.id} ch${ch.number} diagramQuery blank", ch.defaultDiagramQuery.isNotBlank())
 
-                // Every single chapter across all 19 subjects must have deep sub-modules summing >= 45 min
+                // Every single chapter across all 19 subjects must have REAL hand-crafted sub-chapters summing >= 45 min
                 val subs = com.chevi.app.learn.MasterDeepLearnCatalog.buildSubModules(tpl.displayTitle, ch)
                 assertTrue("${tpl.id} ch${ch.number} has < 5 deep sub-modules (${subs.size})", subs.size >= 5)
                 val mins = subs.sumOf { it.estimatedMinutes }
                 assertTrue("${tpl.id} ch${ch.number} total minutes < 45 ($mins)", mins >= 45)
+                subs.forEach { sub ->
+                    assertTrue("${tpl.id} ch${ch.number} sub title blank", sub.title.isNotBlank())
+                    assertFalse(
+                        "${tpl.id} ch${ch.number} still uses generic stub '${sub.title}'",
+                        sub.title.contains("Deep Dive:", ignoreCase = true) ||
+                            sub.title.startsWith("1. Why ${ch.title} Exists", ignoreCase = true),
+                    )
+                    assertTrue("${tpl.id} ch${ch.number} sub '${sub.title}' focus too thin", sub.focusAreas.length >= 20)
+                }
             }
         }
 

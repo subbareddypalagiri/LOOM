@@ -325,9 +325,10 @@ fun DeepLearnMasterclassScreen(
                                         }
                                         Column {
                                             Text(
-                                                text = "Part ${sub.index + 1}",
+                                                text = "${deepLearn.chapterNumber}.${sub.index + 1}",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
+                                                fontFamily = FontFamily.Monospace,
                                                 color = if (isSel) LoomPalette.GoldBright else if (sub.completed) LoomPalette.Emerald else LoomPalette.ChalkText,
                                             )
                                             Text(

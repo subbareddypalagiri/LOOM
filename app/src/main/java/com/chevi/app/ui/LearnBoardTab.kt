@@ -69,6 +69,8 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -145,6 +147,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.chevi.app.learn.ChalkSketchSpec
+import com.chevi.app.learn.DeepLearnSubModule
 import com.chevi.app.learn.DeepStep
 import com.chevi.app.learn.DiagramFetcher
 import com.chevi.app.learn.LearnAnythingParser
@@ -210,7 +213,9 @@ fun LearnBoardTab(
                     onStartLiveCall = onStartLiveCall,
                     onOpenNotes = { showNotepadSheet = true },
                     onOpenBlackboard = { learnStore.setActiveScreen(LearnScreen.BLACKBOARD) },
-                    onOpenDeepLearnChapter = { chNum -> learnStore.openDeepLearnChapter(chNum) },
+                    onOpenDeepLearnChapter = { chNum, subIdx ->
+                        learnStore.openDeepLearnChapter(chNum, autoStartFirst = true, initialSubIndex = subIdx)
+                    },
                     onRunPromptAndOpenBoard = { prompt ->
                         learnStore.markLessonTurnActive()
                         learnStore.setActiveScreen(LearnScreen.BLACKBOARD)
@@ -385,7 +390,7 @@ private fun SubjectsSyllabusScreen(
     onStartLiveCall: () -> Unit,
     onOpenNotes: () -> Unit,
     onOpenBlackboard: () -> Unit,
-    onOpenDeepLearnChapter: (Int) -> Unit,
+    onOpenDeepLearnChapter: (chapterNum: Int, subIndex: Int?) -> Unit,
     onRunPromptAndOpenBoard: (String) -> Unit,
 ) {
     var subjectInput by remember(state.courseTitle) { mutableStateOf(state.courseTitle) }
@@ -878,7 +883,7 @@ private fun SubjectsSyllabusScreen(
                         color = LoomPalette.GoldBright,
                     )
                     Text(
-                        text = "Tap any chapter to open board",
+                        text = "Expand any chapter for sub-chapters",
                         fontSize = 11.sp,
                         color = LoomPalette.TextSecondary,
                     )
@@ -893,6 +898,7 @@ private fun SubjectsSyllabusScreen(
                 val deepDone = remember(deepPreview) { deepPreview.count { it.completed } }
                 ChapterRoadmapRow(
                     chapter = ch,
+                    subModules = deepPreview,
                     isCurrent = ch.number == state.currentChapterNumber,
                     isLast = ch.number == state.chapters.last().number,
                     deepTotalMinutes = deepMins,
@@ -905,7 +911,10 @@ private fun SubjectsSyllabusScreen(
                         )
                     },
                     onDeepLearnClick = {
-                        onOpenDeepLearnChapter(ch.number)
+                        onOpenDeepLearnChapter(ch.number, null)
+                    },
+                    onSubChapterClick = { subIdx ->
+                        onOpenDeepLearnChapter(ch.number, subIdx)
                     },
                 )
             }
@@ -927,6 +936,7 @@ private data class SubjectPresetUi(
 @Composable
 private fun ChapterRoadmapRow(
     chapter: LearnChapter,
+    subModules: List<DeepLearnSubModule>,
     isCurrent: Boolean,
     isLast: Boolean,
     deepTotalMinutes: Int,
@@ -934,7 +944,9 @@ private fun ChapterRoadmapRow(
     deepDoneCount: Int,
     onClick: () -> Unit,
     onDeepLearnClick: () -> Unit,
+    onSubChapterClick: (Int) -> Unit,
 ) {
+    var expanded by rememberSaveable(chapter.number, isCurrent) { mutableStateOf(isCurrent) }
     val inf = rememberInfiniteTransition(label = "ch_pulse")
     val pulseAlpha by inf.animateFloat(
         initialValue = 0.45f,
@@ -1090,10 +1102,10 @@ private fun ChapterRoadmapRow(
                         }
                     }
 
-                    // Duration + Deep Learn Masterclass CTA on EVERY chapter row
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    // Duration + Deep Learn Masterclass + Expandable Sub-Chapters Tree CTA
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.padding(top = 4.dp),
                     ) {
                         Surface(
@@ -1123,6 +1135,40 @@ private fun ChapterRoadmapRow(
                                 )
                             }
                         }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (expanded) LoomPalette.Gold.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (expanded) LoomPalette.GoldBright.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
+                            ),
+                            modifier = Modifier
+                                .pressScale()
+                                .clickable { expanded = !expanded },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (deepDoneCount > 0) {
+                                        "Sub-Chapters $deepDoneCount/$deepLessonCount"
+                                    } else {
+                                        "$deepLessonCount Sub-Chapters"
+                                    },
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (expanded) LoomPalette.GoldBright else LoomPalette.TextSecondary,
+                                )
+                                Icon(
+                                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (expanded) "Collapse sub-chapters" else "Expand sub-chapters",
+                                    tint = if (expanded) LoomPalette.GoldBright else LoomPalette.TextSecondary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
@@ -1134,15 +1180,90 @@ private fun ChapterRoadmapRow(
                                 modifier = Modifier.size(12.dp),
                             )
                             Text(
-                                text = if (deepDoneCount > 0) {
-                                    "~${deepTotalMinutes}m · $deepDoneCount/$deepLessonCount"
-                                } else {
-                                    "~${deepTotalMinutes}m · $deepLessonCount parts"
-                                },
+                                text = "~${deepTotalMinutes}m",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (deepDoneCount > 0) LoomPalette.Emerald else LoomPalette.GoldMuted,
+                                color = LoomPalette.GoldMuted,
                             )
+                        }
+                    }
+
+                    // Inline Expandable End-to-End Sub-Chapter Tree (e.g., 1.1, 1.2, 1.3 ... 1.6)
+                    AnimatedVisibility(visible = expanded && subModules.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF071110))
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                .padding(8.dp),
+                        ) {
+                            subModules.forEachIndexed { idx, sub ->
+                                val cleanTitle = sub.title
+                                    .replace(Regex("^\\d+(?:\\.\\d+)?\\.?\\s*"), "")
+                                    .trim()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            if (sub.completed) LoomPalette.Emerald.copy(alpha = 0.10f)
+                                            else Color.White.copy(alpha = 0.03f),
+                                        )
+                                        .clickable { onSubChapterClick(sub.index) }
+                                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = "${chapter.number}.${idx + 1}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = if (sub.completed) LoomPalette.Emerald else LoomPalette.Aqua,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(
+                                                (if (sub.completed) LoomPalette.Emerald else LoomPalette.Aqua).copy(alpha = 0.14f),
+                                            )
+                                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cleanTitle,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LoomPalette.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = sub.focusAreas,
+                                            fontSize = 9.5.sp,
+                                            color = LoomPalette.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (sub.completed) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = "Done",
+                                            tint = LoomPalette.Emerald,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${sub.estimatedMinutes}m",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LoomPalette.GoldMuted,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
