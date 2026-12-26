@@ -45,18 +45,18 @@ object LearnTools {
         register(
             ToolDefinition(
                 name = "teach_on_board",
-                description = "Write a complete, rich, textbook-grade classroom lesson onto Loom's fullscreen Blackboard: 6 to 8 detailed board_points covering every chapter subtopic, a real-world analogy, a multi-line live code example with expected output, step-by-step walkthrough, flow diagram, internet diagram query, and a quick practice question.",
+                description = "Write a clean, super simple, beginner-friendly lesson onto Loom's Blackboard: 3 to 5 short clear bullet points in easy words, 1 tiny everyday analogy, 1 short live example (4-8 lines) with output, and 1 clean diagram.",
                 properties = listOf(
-                    ToolProp("lesson_title", "string", "Heading for the Blackboard e.g. 'Chapter 2: Variables, Data Types & Casting'"),
-                    ToolProp("board_points", "string", "6 to 8 deep, thorough teaching points (definition, syntax, rules, edge cases, common pitfalls) covering EVERY subtopic, separated by newlines or '|'"),
-                    ToolProp("analogy", "string", "Clear everyday real-world analogy helping the student visualize the concept", required = false),
-                    ToolProp("live_example", "string", "Complete, well-commented multi-line runnable code or worked problem (6-18 lines)", required = false),
-                    ToolProp("expected_output", "string", "Exact console output or final step result of the live_example", required = false),
-                    ToolProp("example_walkthrough", "string", "Detailed line-by-line or step-by-step trace explaining how the live_example works", required = false),
-                    ToolProp("practice_question", "string", "1 quick practice check or interview question on this chapter", required = false),
-                    ToolProp("diagram_title", "string", "Short diagram heading e.g. 'JVM Execution Pipeline'", required = false),
-                    ToolProp("diagram_flow", "string", "Box-and-arrow flow drawn directly on the Blackboard, e.g. 'Source (.java) -> javac -> Bytecode (.class) -> JVM -> Output' (separate branches with ';')", required = false),
-                    ToolProp("diagram_search_query", "string", "English search phrase to fetch a clean reference diagram from Wikimedia/Wikipedia", required = false),
+                    ToolProp("lesson_title", "string", "Short clear heading e.g. 'Chapter 2: Variables & Data Types'"),
+                    ToolProp("board_points", "string", "3 to 5 short, crystal-clear bullet points (max 15 words each, beginner-friendly simple words, zero jargon), separated by newlines or '|'"),
+                    ToolProp("analogy", "string", "One short everyday real-life comparison (1 simple sentence)", required = false),
+                    ToolProp("live_example", "string", "Short, simple, clean code snippet or worked example (4-8 lines max)", required = false),
+                    ToolProp("expected_output", "string", "Short output of the example (1 line)", required = false),
+                    ToolProp("example_walkthrough", "string", "Simple 1-2 sentence explanation of how the example works", required = false),
+                    ToolProp("practice_question", "string", "Optional 1 quick check question (only when quizzing)", required = false),
+                    ToolProp("diagram_title", "string", "Short diagram heading e.g. 'How Variables Work'", required = false),
+                    ToolProp("diagram_flow", "string", "Clean 3-5 step flow drawn on the Blackboard, e.g. 'Write Code -> Compile -> Run -> Result'", required = false),
+                    ToolProp("diagram_search_query", "string", "Simple English phrase to fetch 1 clean reference diagram image", required = false),
                     ToolProp("chapter_number", "integer", "Current chapter number being taught", required = false),
                     ToolProp("clear_previous", "boolean", "Clear previous chapter notes/diagrams if refining from scratch", required = false),
                 ),
@@ -79,10 +79,9 @@ object LearnTools {
                         clearPrevious = a.optBoolean("clear_previous", false),
                     )
                     val activeCh = updated.chapters.firstOrNull { it.number == updated.currentChapterNumber }
-                    val subtopics = activeCh?.keyTopics?.takeIf { it.isNotBlank() }?.let { " | Required subtopics: $it" } ?: ""
                     val nextCh = updated.chapters.firstOrNull { !it.completed && it.number > updated.currentChapterNumber }
-                    val nextHint = nextCh?.let { " | Next in order: Ch ${it.number} (${it.title})" } ?: ""
-                    "Blackboard updated (rev=${updated.boardRevision}): '${updated.lessonTitle}' with ${updated.boardPoints.size} detailed chalk notes$subtopics$nextHint. Now explain this chapter warmly and clearly in ${updated.preferredLanguage} using the analogy and live example, then ask if they want another example or the next chapter."
+                    val nextHint = nextCh?.let { " Next chapter: Ch ${it.number} (${it.title})." } ?: ""
+                    "Blackboard updated (${updated.lessonTitle}). Explain the main idea + example simply in 2-3 natural ${updated.preferredLanguage} sentences like talking to a friend (no heavy jargon).$nextHint Ask simply if they want to go to the next topic."
                 },
             ),
         )

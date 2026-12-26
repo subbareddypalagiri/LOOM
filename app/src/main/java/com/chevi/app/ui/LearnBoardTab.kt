@@ -676,7 +676,7 @@ private fun SubjectsSyllabusScreen(
                         val loaded = learnStore.loadMasterSyllabusForSubject(topic, state.preferredLanguage)
                         val firstCh = loaded.chapters.firstOrNull()
                         onRunPromptAndOpenBoard(
-                            "Start a complete Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size} with zero skipped topics. Immediately call teach_on_board for Chapter 1 (${firstCh?.title ?: "Basics"}) with RICH detailed content: 6-8 thorough board_points covering every subtopic (${firstCh?.keyTopics.orEmpty()}), a vivid real-life analogy, a full commented multi-line live_example + expected_output, step-by-step example_walkthrough, diagram_flow, diagram_search_query, and 1 practice_question.",
+                            "Start a Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size}. Call teach_on_board for Chapter 1 (${firstCh?.title ?: "Basics"}) with SUPER SIMPLE beginner-friendly notes: 3-5 short plain points (<=15 words each), 1 simple everyday analogy, 1 short 4-8 line live_example + expected_output, simple 1-line walkthrough, diagram_flow, and diagram_search_query.",
                         )
                     },
                     gradientColors = listOf(LoomPalette.Aqua, Color(0xFF2DD4BF)),
@@ -731,7 +731,7 @@ private fun SubjectsSyllabusScreen(
                     onClick = {
                         learnStore.selectChapter(ch.number, openBlackboard = true)
                         onRunPromptAndOpenBoard(
-                            "Teach Chapter ${ch.number}: ${ch.title} (covering ALL subtopics: ${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board with RICH detailed content: 6-8 thorough board_points, a real-life analogy, complete multi-line live_example + expected_output, step-by-step example_walkthrough, diagram_flow, diagram_search_query, and 1 practice_question.",
+                            "Teach Chapter ${ch.number}: ${ch.title} (${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board in SUPER SIMPLE everyday words: 3-5 short clear points (<=15 words each), 1 easy analogy, 1 short 4-8 line live_example + expected_output, 1-2 line simple walkthrough, diagram_flow, and diagram_search_query.",
                         )
                     },
                 )
@@ -1403,59 +1403,35 @@ private fun ClassroomBlackboardScreen(
                                         fontWeight = FontWeight.SemiBold,
                                         color = LoomPalette.GoldBright,
                                     )
-                                    if (state.internetSummary.isNotBlank()) {
-                                        Text(
-                                            text = state.internetSummary,
-                                            fontSize = (bodySizeSp - 2.5f).sp,
-                                            lineHeight = (bodySizeSp + 3.5f).sp,
-                                            color = LoomPalette.ChalkTextMuted,
-                                        )
-                                    }
                                 }
-                            } else if (state.internetSummary.isNotBlank()) {
-                                Text(
-                                    text = state.internetSummary,
-                                    fontSize = (bodySizeSp - 2.5f).sp,
-                                    lineHeight = (bodySizeSp + 3.5f).sp,
-                                    color = LoomPalette.ChalkTextMuted,
-                                )
                             }
                         }
                     }
 
-                    // 3. Real-Life Analogy (clean chalk accent line — no box)
+                    // 3. Simple Analogy (1 clean line)
                     if (state.analogy.isNotBlank() && (skipAnimation || activeStage >= 2)) {
                         HorizontalDivider(color = LoomPalette.ChalkDivider)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "REAL-LIFE ANALOGY",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.06.em,
-                                color = LoomPalette.GoldBright,
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .heightIn(min = 22.dp)
+                                    .background(LoomPalette.GoldBright, CircleShape),
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .heightIn(min = 24.dp)
-                                        .background(LoomPalette.GoldBright, CircleShape),
-                                )
-                                Text(
-                                    text = state.analogy,
-                                    fontSize = bodySizeSp.sp,
-                                    lineHeight = (bodySizeSp + 7f).sp,
-                                    color = LoomPalette.ChalkGoldAccent,
-                                )
-                            }
+                            Text(
+                                text = "Simple Idea: ${state.analogy}",
+                                fontSize = bodySizeSp.sp,
+                                lineHeight = (bodySizeSp + 7f).sp,
+                                color = LoomPalette.ChalkGoldAccent,
+                            )
                         }
                     }
 
-                    // 4. Sequentially Printed Rich Chalk Notes
+                    // 4. Sequentially Printed Clean Chalk Notes
                     if (state.boardPoints.isNotEmpty() && (skipAnimation || activeStage >= 2)) {
                         HorizontalDivider(color = LoomPalette.ChalkDivider)
                         Text(
-                            text = "KEY CONCEPTS & RULES",
+                            text = "NOTES",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.06.em,
@@ -1498,7 +1474,7 @@ private fun ClassroomBlackboardScreen(
                         }
                     }
 
-                    // 5. Live Code / Worked Example + Output + Walkthrough
+                    // 5. Simple Live Code Example + Output
                     val codeStage = 2 + totalBullets
                     if (hasCode && (skipAnimation || activeStage >= codeStage)) {
                         HorizontalDivider(color = LoomPalette.ChalkDivider)
@@ -1521,69 +1497,11 @@ private fun ClassroomBlackboardScreen(
                     } else if (!hasCode && state.exampleWalkthrough.isNotBlank() && (skipAnimation || activeStage >= codeStage)) {
                         HorizontalDivider(color = LoomPalette.ChalkDivider)
                         Text(
-                            text = "EXPLANATION WALKTHROUGH",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.06.em,
-                            color = LoomPalette.ChalkMintAccent,
-                        )
-                        Text(
                             text = state.exampleWalkthrough,
                             fontSize = bodySizeSp.sp,
                             lineHeight = (bodySizeSp + 7f).sp,
                             color = LoomPalette.ChalkTextMuted,
                         )
-                    }
-
-                    // 6. Quick Practice Question right on the board
-                    if (state.practiceQuestion.isNotBlank() && typingFinished) {
-                        HorizontalDivider(color = LoomPalette.ChalkDivider)
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "TRY THIS QUICK CHECK",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.06.em,
-                                color = LoomPalette.Aqua,
-                            )
-                            Text(
-                                text = state.practiceQuestion,
-                                fontSize = bodySizeSp.sp,
-                                lineHeight = (bodySizeSp + 7f).sp,
-                                color = LoomPalette.ChalkText,
-                            )
-                        }
-                    }
-
-                    // 7. Live Spoken Recap Chalk Lines (no heavy box border)
-                    AnimatedVisibility(visible = state.isTeachingLive || state.liveBoardTranscript.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            HorizontalDivider(color = LoomPalette.ChalkDivider)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = if (state.isTeachingLive) "SPEAKING ON BUDS..." else "SPOKEN EXPLANATION",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 0.06.em,
-                                    color = if (state.isTeachingLive) LoomPalette.Aqua else LoomPalette.GoldMuted,
-                                )
-                            }
-                            Text(
-                                text = state.liveBoardTranscript.ifBlank { "Explaining in your earbuds..." },
-                                fontSize = (bodySizeSp - 1.5f).sp,
-                                lineHeight = (bodySizeSp + 5f).sp,
-                                color = LoomPalette.ChalkTextMuted,
-                            )
-                        }
                     }
                 }
             }

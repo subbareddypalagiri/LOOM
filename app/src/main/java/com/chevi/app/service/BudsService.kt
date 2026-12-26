@@ -1279,6 +1279,7 @@ class BudsService : Service() {
         stopNeuralSpeech()
         val speechGen = ++neuralSpeechGeneration
         var gotAudio = false
+        var lastAudioAtMs = System.currentTimeMillis()
         var finished = false
 
         fun completeOnce(fallbackToTts: Boolean) {
@@ -1327,6 +1328,7 @@ class BudsService : Service() {
                         }
                         is LiveServerEvent.AudioOut24k -> {
                             gotAudio = true
+                            lastAudioAtMs = System.currentTimeMillis()
                             val pcm = ev.pcmBytes
                             withContext(playbackDispatcher) {
                                 if (isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
@@ -1345,10 +1347,18 @@ class BudsService : Service() {
                 }
             }
 
-            delay(12_000L)
-            if (!finished && isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
-                CheviLogger.w("BudsService", "Neural one-shot voice timed out")
-                completeOnce(fallbackToTts = !gotAudio)
+            // Rolling inactivity guard (10s to start audio, up to 35s max) so teaching never cuts mid-sentence.
+            val startedMs = System.currentTimeMillis()
+            while (!finished && isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
+                delay(1_000L)
+                val now = System.currentTimeMillis()
+                val idleMs = now - lastAudioAtMs
+                val totalMs = now - startedMs
+                if ((!gotAudio && idleMs >= 10_000L) || (gotAudio && idleMs >= 6_000L) || totalMs >= 35_000L) {
+                    CheviLogger.w("BudsService", "Neural one-shot voice timed out (gotAudio=$gotAudio, total=${totalMs}ms)")
+                    completeOnce(fallbackToTts = !gotAudio)
+                    break
+                }
             }
         }
     }
