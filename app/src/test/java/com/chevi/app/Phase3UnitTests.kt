@@ -346,4 +346,34 @@ class Phase3UnitTests {
         assertTrue(uri.contains("text=Hey%20buddy%21"))
         assertFalse(uri.contains("https://"))
     }
+
+    @Test
+    fun learnAnythingParsers_extractSyllabusFlowsAndInternetDiagrams() {
+        val reg = ToolRegistry()
+        assertTrue(reg.get("learn_start_course") != null)
+        assertTrue(reg.get("teach_on_board") != null)
+        assertTrue(reg.get("learn_progress") != null)
+
+        val chapters = com.chevi.app.learn.LearnAnythingParser.parseChapterList(
+            "1. Java Basics & JVM\n2. Variables & Data Types\n3. OOP Concepts: Classes, Objects & Inheritance",
+        )
+        assertEquals(3, chapters.size)
+        assertEquals(1, chapters[0].number)
+        assertEquals("Java Basics & JVM", chapters[0].title)
+        assertEquals("OOP Concepts", chapters[2].title)
+        assertEquals("Classes, Objects & Inheritance", chapters[2].keyTopics)
+
+        val flows = com.chevi.app.learn.LearnAnythingParser.parseDiagramFlows(
+            "Source (.java) -> javac Compiler -> Bytecode (.class) -> JVM -> Output",
+        )
+        assertEquals(1, flows.size)
+        assertEquals(listOf("Source (.java)", "javac Compiler", "Bytecode (.class)", "JVM", "Output"), flows[0])
+
+        val commonsJson = """
+            {"query":{"pages":{"1":{"title":"File:JVM_architecture_diagram.svg","imageinfo":[{"mime":"image/png","thumburl":"https://upload.wikimedia.org/jvm.png"}]}}}}
+        """.trimIndent()
+        val parsedCommons = com.chevi.app.learn.LearnAnythingParser.parseWikimediaDiagramJson(commonsJson)
+        assertEquals("https://upload.wikimedia.org/jvm.png", parsedCommons?.imageUrl)
+        assertEquals("JVM architecture diagram", parsedCommons?.caption)
+    }
 }

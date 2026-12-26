@@ -76,6 +76,7 @@ class ToolRegistry {
         NextGenTools.registerAll(::register, ::launchOrNotify)
         VoicePowerTools.registerAll(::register)
         SuperpowerTools.registerAll(::register, ::launchOrNotify)
+        LearnTools.registerAll(::register)
     }
 
     fun get(name: String): ToolDefinition? = tools[name]

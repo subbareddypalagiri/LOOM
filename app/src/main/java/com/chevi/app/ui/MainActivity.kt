@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Person
@@ -291,32 +292,39 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
                             icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                            label = { Text("Home", fontSize = 11.sp) },
+                            label = { Text("Home", fontSize = 10.sp) },
                             colors = navColors,
                         )
                         NavigationBarItem(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text("Settings", fontSize = 11.sp) },
+                            icon = { Icon(Icons.Default.MenuBook, contentDescription = null) },
+                            label = { Text("Learn", fontSize = 10.sp) },
                             colors = navColors,
                         )
                         NavigationBarItem(
                             selected = selectedTab == 2,
-                            onClick = {
-                                audioDiag = audioRouter.getDiagnostics()
-                                TriggerManager.refreshAssistantStatus(ctx)
-                                selectedTab = 2
-                            },
-                            icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = null) },
-                            label = { Text("Audio", fontSize = 11.sp) },
+                            onClick = { selectedTab = 2 },
+                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                            label = { Text("Settings", fontSize = 10.sp) },
                             colors = navColors,
                         )
                         NavigationBarItem(
                             selected = selectedTab == 3,
-                            onClick = { selectedTab = 3 },
+                            onClick = {
+                                audioDiag = audioRouter.getDiagnostics()
+                                TriggerManager.refreshAssistantStatus(ctx)
+                                selectedTab = 3
+                            },
+                            icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = null) },
+                            label = { Text("Audio", fontSize = 10.sp) },
+                            colors = navColors,
+                        )
+                        NavigationBarItem(
+                            selected = selectedTab == 4,
+                            onClick = { selectedTab = 4 },
                             icon = { Icon(Icons.Default.Person, contentDescription = null) },
-                            label = { Text("Profile", fontSize = 11.sp) },
+                            label = { Text("Profile", fontSize = 10.sp) },
                             colors = navColors,
                         )
                     }
@@ -350,10 +358,16 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onToggleLiveMode = { enabled -> settingsStore.update { it.copy(liveConversationMode = enabled) } },
                         onToggleFastMode = { enabled -> settingsStore.update { it.copy(fastMode = enabled) } },
                         onToggleBtMic = { enabled -> settingsStore.update { it.copy(preferBluetoothMic = enabled) } },
-                        onOpenSettings = { selectedTab = 1 },
+                        onOpenSettings = { selectedTab = 2 },
                     )
 
-                    1 -> SettingsTab(
+                    1 -> LearnBoardTab(
+                        onRunPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
+                        onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                        liveCallActive = serviceState.liveCallActive,
+                    )
+
+                    2 -> SettingsTab(
                         settings = settings,
                         audioRouter = audioRouter,
                         hasMicPerm = hasMicPerm,
@@ -381,7 +395,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onUpdate = { transform -> settingsStore.update(transform) },
                     )
 
-                    2 -> DiagnosticsTab(
+                    3 -> DiagnosticsTab(
                         audioDiag = audioDiag,
                         triggerDiag = triggerDiag,
                         onRefresh = {
@@ -392,7 +406,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onOpenAssistantSettings = { TriggerManager.openDefaultAssistantSettings(ctx) },
                     )
 
-                    3 -> ProfileTab(
+                    4 -> ProfileTab(
                         settings = settings,
                         usage = usage,
                         onUpdate = { transform -> settingsStore.update(transform) },
