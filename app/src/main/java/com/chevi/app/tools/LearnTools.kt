@@ -1,14 +1,16 @@
 package com.chevi.app.tools
 
+import com.chevi.app.learn.LearnAnythingParser
 import com.chevi.app.learn.LearnScreen
 import com.chevi.app.learn.LearnStore
 
 /**
  * Registers the "Learn Anything" student mentor & live Teacher Blackboard tools:
  * 1) learn_start_course: builds a complete zero-skip Chapter 1..N syllabus (master or custom >=10 ch).
- * 2) teach_on_board: writes headings, key points covering all chapter subtopics, live code/examples,
- *    box-arrow flow diagrams, and fetches Wikimedia/Wikipedia visual diagrams onto the Blackboard.
- * 3) learn_progress: advances strictly chapter-by-chapter, toggles syllabus/blackboard views, or saves notes.
+ * 2) teach_on_board: writes structured notes, expert step-by-step Deep Explanation sketches,
+ *    interactive visual Canvas diagrams (memory/branch/trace/compare/tree), live examples, and quizzes.
+ * 3) learn_quiz: populates & opens the interactive Blackboard Quiz Lab with conceptual + trace MCQs.
+ * 4) learn_progress: advances strictly chapter-by-chapter, toggles syllabus/blackboard views, or saves notes.
  */
 object LearnTools {
     fun registerAll(register: (ToolDefinition) -> Unit) {
@@ -45,17 +47,20 @@ object LearnTools {
         register(
             ToolDefinition(
                 name = "teach_on_board",
-                description = "Write a clean, super simple, beginner-friendly lesson onto Loom's Blackboard: 3 to 5 short clear bullet points in easy words, 1 tiny everyday analogy, 1 short live example (4-8 lines) with output, and 1 clean diagram.",
+                description = "Write a clear, deep, master-teacher lesson onto Loom's Blackboard: structured key points, analogy, live code example + trace, main visual Canvas sketch, step-by-step Deep Explanation sketches, and chapter MCQs.",
                 properties = listOf(
-                    ToolProp("lesson_title", "string", "Short clear heading e.g. 'Chapter 2: Variables & Data Types'"),
-                    ToolProp("board_points", "string", "3 to 5 short, crystal-clear bullet points (max 15 words each, beginner-friendly simple words, zero jargon), separated by newlines or '|'"),
-                    ToolProp("analogy", "string", "One short everyday real-life comparison (1 simple sentence)", required = false),
-                    ToolProp("live_example", "string", "Short, simple, clean code snippet or worked example (4-8 lines max)", required = false),
-                    ToolProp("expected_output", "string", "Short output of the example (1 line)", required = false),
-                    ToolProp("example_walkthrough", "string", "Simple 1-2 sentence explanation of how the example works", required = false),
-                    ToolProp("practice_question", "string", "Optional 1 quick check question (only when quizzing)", required = false),
-                    ToolProp("diagram_title", "string", "Short diagram heading e.g. 'How Variables Work'", required = false),
-                    ToolProp("diagram_flow", "string", "Clean 3-5 step flow drawn on the Blackboard, e.g. 'Write Code -> Compile -> Run -> Result'", required = false),
+                    ToolProp("lesson_title", "string", "Clear heading e.g. 'Chapter 2: Variables & Memory Model'"),
+                    ToolProp("board_points", "string", "4-6 clear structured teaching points explaining WHAT & WHY cleanly (zero jargon walls), separated by newlines or '|'"),
+                    ToolProp("analogy", "string", "Crystal-clear real-world mental model comparison", required = false),
+                    ToolProp("live_example", "string", "Clean practical code snippet or worked trace example", required = false),
+                    ToolProp("expected_output", "string", "Exact output of the example", required = false),
+                    ToolProp("example_walkthrough", "string", "Step-by-step line-by-line explanation of how the example runs internally", required = false),
+                    ToolProp("practice_question", "string", "Optional quick reflection question", required = false),
+                    ToolProp("diagram_title", "string", "Short diagram heading e.g. 'Stack vs Heap Memory Layout'", required = false),
+                    ToolProp("diagram_flow", "string", "Clean step flow drawn on the Blackboard, e.g. 'Declare -> Allocate -> Assign -> Execute'", required = false),
+                    ToolProp("sketch_json", "string", "JSON object for Canvas sketch: {kind:'MEMORY_MAP|FLOW_BRANCH|ARRAY_TRACE|COMPARE_SPLIT|GRAPH_TREE|FLOW_PIPELINE',title,left_header,right_header,boxes:[{label,detail,zone,active}],arrows:[{from,to,label,dashed}],footer}", required = false),
+                    ToolProp("deep_steps", "string", "JSON array of 3-5 progressive expert teaching steps: [{step,title,headline,intuition,under_the_hood,watch_out,code_trace,sketch:{kind,title,left_header,right_header,boxes,arrows,footer}}]", required = false),
+                    ToolProp("quiz_json", "string", "JSON array of 3-4 chapter MCQs: [{question,code_snippet,options:[4 strings],correct_index:0,explanation}]", required = false),
                     ToolProp("diagram_search_query", "string", "Simple English phrase to fetch 1 clean reference diagram image", required = false),
                     ToolProp("chapter_number", "integer", "Current chapter number being taught", required = false),
                     ToolProp("clear_previous", "boolean", "Clear previous chapter notes/diagrams if refining from scratch", required = false),
@@ -77,11 +82,35 @@ object LearnTools {
                         diagramFlow = a.optString("diagram_flow", ""),
                         diagramSearchQuery = a.optString("diagram_search_query", ""),
                         clearPrevious = a.optBoolean("clear_previous", false),
+                        sketchJson = a.optString("sketch_json", ""),
+                        deepStepsJson = a.optString("deep_steps", ""),
+                        quizJson = a.optString("quiz_json", ""),
                     )
-                    val activeCh = updated.chapters.firstOrNull { it.number == updated.currentChapterNumber }
                     val nextCh = updated.chapters.firstOrNull { !it.completed && it.number > updated.currentChapterNumber }
                     val nextHint = nextCh?.let { " Next chapter: Ch ${it.number} (${it.title})." } ?: ""
-                    "Blackboard updated (${updated.lessonTitle}). Explain the main idea + example simply in 2-3 natural ${updated.preferredLanguage} sentences like talking to a friend (no heavy jargon).$nextHint Ask simply if they want to go to the next topic."
+                    "Blackboard updated (${updated.lessonTitle}) with ${updated.deepSteps.size} visual deep steps and ${updated.quizQuestions.size} quiz questions. Teach the concept warmly and thoroughly in ${updated.preferredLanguage} like an expert mentor — explain WHY it works, trace memory/flow internally, and guide them through the sketches without rushing.$nextHint"
+                },
+            ),
+        )
+
+        register(
+            ToolDefinition(
+                name = "learn_quiz",
+                description = "Populate and open the interactive Blackboard Quiz Lab with concept and code-trace MCQs for the current chapter.",
+                properties = listOf(
+                    ToolProp("questions_json", "string", "Optional JSON array of 3-5 MCQs: [{question,code_snippet,options:[4 items],correct_index:0,explanation}]. If omitted, auto-generates for the active chapter.", required = false),
+                ),
+                executor = { ctx, a ->
+                    val store = LearnStore.get(ctx)
+                    val raw = a.optString("questions_json", "")
+                    val parsed = LearnAnythingParser.parseQuizQuestions(raw)
+                    if (parsed.isNotEmpty()) {
+                        store.setQuizQuestions(parsed, openPanel = true)
+                        "Opened Blackboard Quiz Lab with ${parsed.size} interactive questions! Let the student tap through the options or answer out loud."
+                    } else {
+                        store.generateQuizAsync(forceRefresh = true)
+                        "Generating interactive Blackboard Quiz questions for '${store.state.value.lessonTitle.ifBlank { store.state.value.courseTitle }}' and opening the Quiz Lab."
+                    }
                 },
             ),
         )

@@ -352,6 +352,7 @@ class Phase3UnitTests {
         val reg = ToolRegistry()
         assertTrue(reg.get("learn_start_course") != null)
         assertTrue(reg.get("teach_on_board") != null)
+        assertTrue(reg.get("learn_quiz") != null)
         assertTrue(reg.get("learn_progress") != null)
 
         val chapters = com.chevi.app.learn.LearnAnythingParser.parseChapterList(
@@ -445,5 +446,29 @@ class Phase3UnitTests {
         assertTrue(taught.analogy.contains("jars"))
         assertTrue(taught.practiceQuestion.contains("bit width"))
         assertTrue(taught.diagramFlow.isNotBlank())
+        assertTrue(taught.mainSketch.isNotEmpty)
+        assertEquals(com.chevi.app.learn.SketchKind.MEMORY_MAP, taught.mainSketch.kind)
+        assertTrue(taught.deepSteps.size >= 3)
+
+        // Sketch DSL, DeepStep JSON, and Quiz JSON parsers
+        val parsedSketch = com.chevi.app.learn.LearnAnythingParser.parseSketchSpec(
+            """{"kind":"FLOW_BRANCH","title":"Loop Check","boxes":[{"label":"Start","zone":"top"},{"label":"i < 3?","zone":"decision"},{"label":"Print i","zone":"true"},{"label":"Exit","zone":"false"}]}""",
+        )
+        assertEquals(com.chevi.app.learn.SketchKind.FLOW_BRANCH, parsedSketch.kind)
+        assertEquals(4, parsedSketch.boxes.size)
+
+        val deepSteps = com.chevi.app.learn.LearnAnythingParser.parseDeepSteps(
+            """[{"step":1,"title":"Stack Allocation","headline":"Variable lives on Stack","intuition":"Local int occupies 4 bytes on the call frame.","under_the_hood":"JVM pushes frame onto thread stack.","watch_out":"Uninitialized locals won't compile.","code_trace":"int x = 10;","sketch":{"kind":"MEMORY_MAP","boxes":[{"label":"x = 10","zone":"left"},{"label":"Frame","zone":"right"}]}}]""",
+        )
+        assertEquals(1, deepSteps.size)
+        assertEquals("Stack Allocation", deepSteps[0].title)
+        assertEquals(com.chevi.app.learn.SketchKind.MEMORY_MAP, deepSteps[0].sketch.kind)
+
+        val quiz = com.chevi.app.learn.LearnAnythingParser.parseQuizQuestions(
+            """[{"question":"What is int size in Java?","code_snippet":"int a = 5;","options":["16 bits","32 bits","64 bits","8 bits"],"correct_index":1,"explanation":"Java int is always signed 32-bit."}]""",
+        )
+        assertEquals(1, quiz.size)
+        assertEquals(1, quiz[0].correctIndex)
+        assertEquals(4, quiz[0].options.size)
     }
 }

@@ -137,10 +137,13 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.chevi.app.learn.ChalkSketchSpec
+import com.chevi.app.learn.DeepStep
 import com.chevi.app.learn.DiagramFetcher
 import com.chevi.app.learn.LearnAnythingParser
 import com.chevi.app.learn.LearnBoardState
 import com.chevi.app.learn.LearnChapter
+import com.chevi.app.learn.LearnQuizQuestion
 import com.chevi.app.learn.LearnScreen
 import com.chevi.app.learn.LearnStore
 import com.chevi.app.learn.MasterSyllabusCatalog
@@ -234,25 +237,30 @@ fun LearnBoardTab(
                     onExplainAgain = {
                         learnStore.markLessonTurnActive()
                         onRunPrompt(
-                            "Explain the current Blackboard chapter '${state.lessonTitle.ifBlank { state.courseTitle }}' in ${state.preferredLanguage} crystal clearly using a real-life analogy and live example.",
+                            "Explain '${state.lessonTitle.ifBlank { state.courseTitle }}' deeply like an expert teacher in ${state.preferredLanguage}. Don't rush through brief bullet points — teach WHY it works, step-by-step internals, and update teach_on_board with detailed deep_steps sketches and quiz_json.",
                         )
                     },
                     onMoreExample = {
                         learnStore.markLessonTurnActive()
                         onRunPrompt(
-                            "Give another crystal-clear live coding or real-world example for '${state.lessonTitle.ifBlank { state.courseTitle }}' in ${state.preferredLanguage} and update the Blackboard with teach_on_board.",
+                            "Give another crystal-clear live coding or real-world example with step-by-step trace for '${state.lessonTitle.ifBlank { state.courseTitle }}' in ${state.preferredLanguage} and update the Blackboard with teach_on_board.",
                         )
                     },
                     onQuizMe = {
+                        learnStore.openQuizPanel()
+                    },
+                    onSelectDeepStep = { idx -> learnStore.setActiveDeepStep(idx) },
+                    onGenerateDeepSteps = { learnStore.generateDeepExplanationAsync() },
+                    onAskDeepStepVoice = { step ->
                         learnStore.markLessonTurnActive()
                         onRunPrompt(
-                            "Ask me 1 quick practical question on '${state.lessonTitle.ifBlank { state.courseTitle }}' in ${state.preferredLanguage} to check my understanding.",
+                            "Explain Deep Step ${step.stepNumber} ('${step.title}') of '${state.lessonTitle.ifBlank { state.courseTitle }}' in ${state.preferredLanguage} thoroughly like a patient expert mentor, walking through the sketch and code trace.",
                         )
                     },
                     onNextChapter = {
                         learnStore.markLessonTurnActive()
                         onRunPrompt(
-                            "Mark Chapter ${state.currentChapterNumber} complete with learn_progress(action='complete_chapter') and immediately teach the next chapter in ${state.preferredLanguage} on the Blackboard using teach_on_board.",
+                            "Mark Chapter ${state.currentChapterNumber} complete with learn_progress(action='complete_chapter') and immediately teach the next chapter in ${state.preferredLanguage} deeply on the Blackboard using teach_on_board with deep_steps and quiz_json.",
                         )
                     },
                     onQuickStartDefault = {
@@ -261,13 +269,38 @@ fun LearnBoardTab(
                         learnStore.markLessonTurnActive()
                         learnStore.setActiveScreen(LearnScreen.BLACKBOARD)
                         onRunPrompt(
-                            "Start a complete Learn Anything course on '$topic' in '${state.preferredLanguage}' from Chapter 1 to the end with zero skipped chapters and immediately teach Chapter 1 on the Blackboard using teach_on_board.",
+                            "Start a complete Learn Anything course on '$topic' in '${state.preferredLanguage}' from Chapter 1 to the end with zero skipped chapters and immediately teach Chapter 1 in expert depth on the Blackboard using teach_on_board (including deep_steps sketches and quiz_json).",
                         )
                     },
                     onZoomDiagram = { zoomDiagram = true },
                 )
             }
         }
+    }
+
+    if (state.isQuizOpen) {
+        ChalkboardQuizSheet(
+            state = state,
+            onDismiss = { learnStore.closeQuizPanel() },
+            onSelectOption = { qIdx, optIdx -> learnStore.selectQuizOption(qIdx, optIdx) },
+            onNextQuestion = { learnStore.nextQuizQuestion() },
+            onRetry = { learnStore.retryQuiz() },
+            onGenerateFresh = { learnStore.generateQuizAsync(forceRefresh = true) },
+            onAskVoiceExplanation = { question ->
+                learnStore.closeQuizPanel()
+                learnStore.markLessonTurnActive()
+                onRunPrompt(
+                    "Explain this quiz question from '${state.lessonTitle.ifBlank { state.courseTitle }}' cleanly in ${state.preferredLanguage}: ${question.question}",
+                )
+            },
+            onNextChapter = {
+                learnStore.closeQuizPanel()
+                learnStore.markLessonTurnActive()
+                onRunPrompt(
+                    "Mark Chapter ${state.currentChapterNumber} complete with learn_progress(action='complete_chapter') and immediately teach the next chapter in ${state.preferredLanguage} deeply on the Blackboard using teach_on_board.",
+                )
+            },
+        )
     }
 
     if (showNotepadSheet) {
@@ -676,7 +709,7 @@ private fun SubjectsSyllabusScreen(
                         val loaded = learnStore.loadMasterSyllabusForSubject(topic, state.preferredLanguage)
                         val firstCh = loaded.chapters.firstOrNull()
                         onRunPromptAndOpenBoard(
-                            "Start a Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size}. Call teach_on_board for Chapter 1 (${firstCh?.title ?: "Basics"}) with SUPER SIMPLE beginner-friendly notes: 3-5 short plain points (<=15 words each), 1 simple everyday analogy, 1 short 4-8 line live_example + expected_output, simple 1-line walkthrough, diagram_flow, and diagram_search_query.",
+                            "Start a Learn Anything course on '$topic' in '${loaded.preferredLanguage}' from Chapter 1 to ${loaded.chapters.size}. Call teach_on_board for Chapter 1 (${firstCh?.title ?: "Basics"}) like an expert teacher who values deep clarity (do NOT rush!). Include clean board_points, analogy, live_example + expected_output + walkthrough, diagram_flow, sketch_json, deep_steps (4 step-by-step interactive chalk sketch explanations), and quiz_json (3-4 MCQs).",
                         )
                     },
                     gradientColors = listOf(LoomPalette.Aqua, Color(0xFF2DD4BF)),
@@ -731,7 +764,7 @@ private fun SubjectsSyllabusScreen(
                     onClick = {
                         learnStore.selectChapter(ch.number, openBlackboard = true)
                         onRunPromptAndOpenBoard(
-                            "Teach Chapter ${ch.number}: ${ch.title} (${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board in SUPER SIMPLE everyday words: 3-5 short clear points (<=15 words each), 1 easy analogy, 1 short 4-8 line live_example + expected_output, 1-2 line simple walkthrough, diagram_flow, and diagram_search_query.",
+                            "Teach Chapter ${ch.number}: ${ch.title} (${ch.keyTopics.ifBlank { ch.title }}) of ${state.courseTitle} in ${state.preferredLanguage} using teach_on_board like an expert mentor who explains with true depth and visual sketches (do NOT rush through superficial bullet points!). Provide clear board_points, analogy, live_example + expected_output + walkthrough, diagram_flow, sketch_json, deep_steps (4 step-by-step interactive sketch phases), and quiz_json (3-4 concept/trace MCQs).",
                         )
                     },
                 )
@@ -933,6 +966,9 @@ private fun ClassroomBlackboardScreen(
     onExplainAgain: () -> Unit,
     onMoreExample: () -> Unit,
     onQuizMe: () -> Unit,
+    onSelectDeepStep: (Int) -> Unit,
+    onGenerateDeepSteps: () -> Unit,
+    onAskDeepStepVoice: (DeepStep) -> Unit,
     onNextChapter: () -> Unit,
     onQuickStartDefault: () -> Unit,
     onZoomDiagram: () -> Unit,
@@ -1320,19 +1356,29 @@ private fun ClassroomBlackboardScreen(
                         }
                     }
                 } else {
-                    // 1. Visual Flow Diagram (clean inline canvas on the board)
-                    if (flows.isNotEmpty() && (skipAnimation || activeStage >= 1)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                text = state.diagramTitle.ifBlank { "CONCEPT FLOW DIAGRAM" }.uppercase(),
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.06.em,
-                                color = LoomPalette.Aqua,
+                    // 1. Real Chalkboard Visual Sketch (Memory / Decision / Cells / VS / Node / Layers)
+                    val resolvedSketch = remember(state.mainSketch, state.diagramFlow, state.diagramTitle, state.lessonTitle) {
+                        if (state.mainSketch.isNotEmpty) {
+                            state.mainSketch
+                        } else if (state.diagramFlow.isNotBlank()) {
+                            LearnAnythingParser.buildSmartSketchForTopic(
+                                "${state.courseTitle} ${state.lessonTitle}",
+                                state.diagramFlow,
+                                state.diagramTitle,
                             )
-                            ChalkDiagramFlowCanvas(
-                                flows = flows,
-                                visibleNodeLimit = if (skipAnimation) 500 else visibleDiagramNodes,
+                        } else {
+                            ChalkSketchSpec()
+                        }
+                    }
+                    if (resolvedSketch.isNotEmpty && (skipAnimation || activeStage >= 1)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ChalkSketchBoard(
+                                sketch = resolvedSketch,
+                                highlightStepHint = if (!skipAnimation && visibleDiagramNodes in 1..resolvedSketch.boxes.size) {
+                                    visibleDiagramNodes - 1
+                                } else {
+                                    -1
+                                },
                             )
                         }
                     }
@@ -1503,6 +1549,18 @@ private fun ClassroomBlackboardScreen(
                             color = LoomPalette.ChalkTextMuted,
                         )
                     }
+
+                    // 6. DEEP EXPLANATION — Click-through Master Sketches & Expert Breakdown (Zero rushed summaries!)
+                    HorizontalDivider(color = LoomPalette.ChalkDivider)
+                    DeepExplanationSection(
+                        steps = state.deepSteps,
+                        activeIndex = state.activeDeepStepIndex,
+                        isGenerating = state.isGeneratingDeep,
+                        bodySizeSp = bodySizeSp,
+                        onSelectStep = onSelectDeepStep,
+                        onGenerateAiDeep = onGenerateDeepSteps,
+                        onAskStepVoice = onAskDeepStepVoice,
+                    )
                 }
             }
         }
@@ -1825,90 +1883,6 @@ private fun LiveCodeChalkBlock(
 }
 
 @Composable
-private fun ChalkDiagramFlowCanvas(
-    flows: List<List<String>>,
-    visibleNodeLimit: Int,
-) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(LoomPalette.ChalkCodeBg)
-            .border(1.dp, LoomPalette.Aqua.copy(alpha = 0.26f), RoundedCornerShape(14.dp)),
-    ) {
-        val hScroll = rememberScrollState()
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(hScroll)
-                .padding(12.dp),
-        ) {
-            var runningIdx = 0
-            flows.forEach { chain ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    chain.forEachIndexed { idx, nodeLabel ->
-                        val globalPos = runningIdx++
-                        AnimatedVisibility(
-                            visible = globalPos < visibleNodeLimit,
-                            enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.90f),
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (idx == 0) LoomPalette.Gold.copy(alpha = 0.16f) else LoomPalette.Aqua.copy(alpha = 0.12f),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (idx == 0) LoomPalette.GoldBright.copy(alpha = 0.72f) else LoomPalette.Aqua.copy(alpha = 0.55f),
-                                    ),
-                                ) {
-                                    Text(
-                                        text = nodeLabel,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = LoomPalette.ChalkText,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                    )
-                                }
-                                if (idx < chain.lastIndex) {
-                                    Canvas(modifier = Modifier.size(width = 26.dp, height = 16.dp)) {
-                                        val cy = size.height / 2f
-                                        val endX = size.width - 3.dp.toPx()
-                                        drawLine(
-                                            color = Color(0xFFE9C77B),
-                                            start = Offset(2.dp.toPx(), cy),
-                                            end = Offset(endX, cy),
-                                            strokeWidth = 2.dp.toPx(),
-                                        )
-                                        val head = Path().apply {
-                                            moveTo(endX, cy)
-                                            lineTo(endX - 6.dp.toPx(), cy - 4.dp.toPx())
-                                            lineTo(endX - 6.dp.toPx(), cy + 4.dp.toPx())
-                                            close()
-                                        }
-                                        drawPath(path = head, color = Color(0xFFE9C77B), style = Fill)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Subtle right-edge scroll fade cue
-        if (hScroll.maxValue > 0 && hScroll.value < hScroll.maxValue) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(24.dp)
-                    .fillMaxHeight()
-                    .background(Brush.horizontalGradient(listOf(Color.Transparent, LoomPalette.ChalkCodeBg))),
-            )
-        }
-    }
-}
-
-@Composable
 private fun DiagramZoomDialog(
     bitmap: Bitmap,
     caption: String,
@@ -2147,6 +2121,682 @@ private fun StudentNotepadSheet(
                 }
             }
             Spacer(Modifier.height(14.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DeepExplanationSection(
+    steps: List<DeepStep>,
+    activeIndex: Int,
+    isGenerating: Boolean,
+    bodySizeSp: Float,
+    onSelectStep: (Int) -> Unit,
+    onGenerateAiDeep: () -> Unit,
+    onAskStepVoice: (DeepStep) -> Unit,
+) {
+    val safeIndex = activeIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+    val activeStep = steps.getOrNull(safeIndex)
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color(0xFF071410))
+            .border(1.dp, LoomPalette.Aqua.copy(alpha = 0.28f), RoundedCornerShape(18.dp))
+            .padding(14.dp),
+    ) {
+        // Section Header + AI Deep Sketch Trigger
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "DEEP EXPLANATION · VISUAL SKETCHES",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.07.em,
+                    color = LoomPalette.Aqua,
+                )
+                Text(
+                    text = if (steps.isNotEmpty()) {
+                        "Click step by step — expert clarity at your pace"
+                    } else {
+                        "Tap below to draw step-by-step concept sketches"
+                    },
+                    fontSize = 11.5.sp,
+                    color = LoomPalette.ChalkTextMuted,
+                )
+            }
+            Surface(
+                shape = CircleShape,
+                color = LoomPalette.Gold.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, LoomPalette.GoldBright.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .pressScale()
+                    .clickable(enabled = !isGenerating) { onGenerateAiDeep() },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    if (isGenerating) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, color = LoomPalette.GoldBright, modifier = Modifier.size(13.dp))
+                        Text("Drawing...", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                    } else {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(13.dp))
+                        Text(
+                            text = if (steps.isEmpty()) "Draw Sketches" else "Deeper AI",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LoomPalette.GoldBright,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (steps.isNotEmpty() && activeStep != null) {
+            // Clickable Step Pills Row
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                steps.forEachIndexed { idx, step ->
+                    val isSelected = idx == safeIndex
+                    val isDone = idx < safeIndex
+                    Surface(
+                        shape = CircleShape,
+                        color = when {
+                            isSelected -> LoomPalette.Aqua.copy(alpha = 0.22f)
+                            isDone -> LoomPalette.Emerald.copy(alpha = 0.12f)
+                            else -> Color.White.copy(alpha = 0.05f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isSelected -> LoomPalette.Aqua
+                                isDone -> LoomPalette.Emerald.copy(alpha = 0.45f)
+                                else -> Color.White.copy(alpha = 0.14f)
+                            },
+                        ),
+                        modifier = Modifier
+                            .pressScale()
+                            .clickable { onSelectStep(idx) },
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = "Step ${step.stepNumber}",
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = when {
+                                    isSelected -> LoomPalette.Aqua
+                                    isDone -> LoomPalette.Emerald
+                                    else -> LoomPalette.ChalkTextMuted
+                                },
+                            )
+                            if (isDone) {
+                                Icon(Icons.Rounded.Check, contentDescription = null, tint = LoomPalette.Emerald, modifier = Modifier.size(12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = activeStep,
+                transitionSpec = {
+                    (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f)) togetherWith fadeOut(tween(140))
+                },
+                label = "deep_step_anim",
+            ) { step ->
+                Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    // Step Title + Mental Model
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = step.title,
+                            fontSize = (bodySizeSp + 1.5f).sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LoomPalette.ChalkText,
+                        )
+                        if (step.headline.isNotBlank() && !step.headline.equals(step.title, ignoreCase = true)) {
+                            Text(
+                                text = step.headline,
+                                fontSize = (bodySizeSp - 1.5f).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LoomPalette.GoldBright,
+                            )
+                        }
+                    }
+
+                    // Step-Specific Visual Chalkboard Sketch
+                    if (step.sketch.isNotEmpty) {
+                        ChalkSketchBoard(sketch = step.sketch)
+                    }
+
+                    // Expert Intuition (Clean, deep, readable — NO messy wall)
+                    if (step.intuition.isNotBlank()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.04f))
+                                .padding(11.dp),
+                        ) {
+                            Text(
+                                text = "HOW IT ACTUALLY WORKS",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.06.em,
+                                color = LoomPalette.GoldBright,
+                            )
+                            Text(
+                                text = step.intuition,
+                                fontSize = (bodySizeSp - 0.5f).sp,
+                                lineHeight = (bodySizeSp + 6.5f).sp,
+                                color = LoomPalette.ChalkText,
+                            )
+                        }
+                    }
+
+                    // Internal Under-the-Hood Mechanics
+                    if (step.underTheHood.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(9.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(LoomPalette.Aqua.copy(alpha = 0.08f))
+                                .border(1.dp, LoomPalette.Aqua.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                .padding(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .heightIn(min = 34.dp)
+                                    .background(LoomPalette.Aqua, CircleShape),
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "UNDER THE HOOD",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.06.em,
+                                    color = LoomPalette.Aqua,
+                                )
+                                Text(
+                                    text = step.underTheHood,
+                                    fontSize = (bodySizeSp - 1f).sp,
+                                    lineHeight = (bodySizeSp + 5.5f).sp,
+                                    color = LoomPalette.ChalkText.copy(alpha = 0.94f),
+                                )
+                            }
+                        }
+                    }
+
+                    // Code Trace for this exact step
+                    if (step.codeTrace.isNotBlank()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LoomPalette.ChalkCodeBg)
+                                .border(1.dp, LoomPalette.ChalkMintAccent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = "STEP CODE TRACE",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.06.em,
+                                color = LoomPalette.ChalkMintAccent,
+                            )
+                            Text(
+                                text = step.codeTrace,
+                                fontSize = (bodySizeSp - 2.5f).sp,
+                                lineHeight = (bodySizeSp + 3.5f).sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFD1FAE5),
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+
+                    // Watch Out / Common Trap Callout
+                    if (step.watchOut.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LoomPalette.Coral.copy(alpha = 0.10f))
+                                .border(1.dp, LoomPalette.Coral.copy(alpha = 0.30f), RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = "WATCH OUT:",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = LoomPalette.Coral,
+                            )
+                            Text(
+                                text = step.watchOut,
+                                fontSize = (bodySizeSp - 1.5f).sp,
+                                lineHeight = (bodySizeSp + 4.5f).sp,
+                                color = LoomPalette.ChalkText,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    // Interactive Step Navigation Footer (User clicks through step by step!)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSelectStep(safeIndex - 1) },
+                            enabled = safeIndex > 0,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = if (safeIndex > 0) 0.22f else 0.08f)),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(14.dp), tint = LoomPalette.ChalkText)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Prev", fontSize = 11.5.sp, color = LoomPalette.ChalkText)
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = LoomPalette.Emerald.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, LoomPalette.Emerald.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .pressScale()
+                                .clickable { onAskStepVoice(step) },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            ) {
+                                Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.Emerald, modifier = Modifier.size(14.dp))
+                                Text("Explain Voice", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Emerald)
+                            }
+                        }
+
+                        if (safeIndex < steps.lastIndex) {
+                            Button(
+                                onClick = { onSelectStep(safeIndex + 1) },
+                                colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.Aqua, contentColor = LoomPalette.AbyssalBg),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = "Step ${safeIndex + 2}/${steps.size} →",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        } else {
+                            Surface(
+                                shape = CircleShape,
+                                color = LoomPalette.GoldBright,
+                                modifier = Modifier
+                                    .pressScale()
+                                    .clickable { onSelectStep(0) },
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Replay, contentDescription = null, tint = LoomPalette.AbyssalBg, modifier = Modifier.size(13.dp))
+                                    Text("Replay", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.AbyssalBg)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (isGenerating) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(vertical = 12.dp),
+            ) {
+                CircularProgressIndicator(strokeWidth = 2.2.dp, color = LoomPalette.Aqua, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "Drawing expert step-by-step sketches for you...",
+                    fontSize = 13.sp,
+                    color = LoomPalette.Aqua,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChalkboardQuizSheet(
+    state: LearnBoardState,
+    onDismiss: () -> Unit,
+    onSelectOption: (questionIdx: Int, optionIdx: Int) -> Unit,
+    onNextQuestion: () -> Unit,
+    onRetry: () -> Unit,
+    onGenerateFresh: () -> Unit,
+    onAskVoiceExplanation: (LearnQuizQuestion) -> Unit,
+    onNextChapter: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val questions = state.quizQuestions
+    val total = questions.size
+    val qIdx = state.quizCurrentIndex
+    val isFinished = total > 0 && qIdx >= total
+    val score = remember(questions, state.quizSelectedAnswers) {
+        questions.indices.count { i -> state.quizSelectedAnswers[i] == questions[i].correctIndex }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF0A1411),
+        scrimColor = Color(0xBB04060A),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "BLACKBOARD QUIZ LAB",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.07.em,
+                        color = LoomPalette.GoldBright,
+                    )
+                    Text(
+                        text = state.lessonTitle.ifBlank { state.courseTitle.ifBlank { "Concept Check" } },
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LoomPalette.ChalkText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (total > 0) {
+                    LoomPillBadge(
+                        text = if (isFinished) "Score $score/$total" else "Q ${qIdx + 1}/$total",
+                        dotColor = LoomPalette.Emerald,
+                    )
+                }
+            }
+
+            if (state.isGeneratingQuiz) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                ) {
+                    CircularProgressIndicator(color = LoomPalette.GoldBright)
+                    Text(
+                        text = "Preparing concept & code-trace questions...",
+                        fontSize = 13.5.sp,
+                        color = LoomPalette.ChalkText,
+                    )
+                }
+            } else if (questions.isEmpty()) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                ) {
+                    Text("No quiz questions ready yet.", color = LoomPalette.ChalkText)
+                    Button(onClick = onGenerateFresh) {
+                        Text("Generate Quiz")
+                    }
+                }
+            } else if (isFinished) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .border(1.dp, LoomPalette.GoldBright.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                        .padding(18.dp),
+                ) {
+                    Text(
+                        text = when {
+                            score == total -> "Mastered! $score / $total Correct"
+                            score * 2 >= total -> "Solid Progress! $score / $total Correct"
+                            else -> "Keep Practicing! $score / $total Correct"
+                        },
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (score * 2 >= total) LoomPalette.Emerald else LoomPalette.GoldBright,
+                    )
+                    Text(
+                        text = "Want to sharpen this concept more or move forward to the next chapter?",
+                        fontSize = 13.sp,
+                        color = LoomPalette.ChalkTextMuted,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = onRetry,
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        ) {
+                            Text("Retry", color = LoomPalette.ChalkText)
+                        }
+                        OutlinedButton(
+                            onClick = onGenerateFresh,
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
+                        ) {
+                            Text("New Quiz ✨", color = LoomPalette.Aqua)
+                        }
+                    }
+                    if (state.chapters.isNotEmpty()) {
+                        Button(
+                            onClick = onNextChapter,
+                            colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.Emerald, contentColor = LoomPalette.AbyssalBg),
+                            shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Complete & Next Chapter →", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else {
+                val activeQ = questions[qIdx]
+                val picked = state.quizSelectedAnswers[qIdx]
+                val isAnswered = picked != null
+
+                LinearProgressIndicator(
+                    progress = { (qIdx + 1).toFloat() / total },
+                    color = LoomPalette.GoldBright,
+                    trackColor = Color.White.copy(alpha = 0.08f),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                )
+
+                Text(
+                    text = activeQ.question,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 23.sp,
+                    color = LoomPalette.ChalkText,
+                )
+
+                if (activeQ.codeSnippet.isNotBlank()) {
+                    Text(
+                        text = activeQ.codeSnippet,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = Color(0xFFD1FAE5),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LoomPalette.ChalkCodeBg)
+                            .border(1.dp, LoomPalette.ChalkMintAccent.copy(alpha = 0.25f), RoundedCornerShape(10.dp))
+                            .horizontalScroll(rememberScrollState())
+                            .padding(10.dp),
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val letters = listOf("A", "B", "C", "D")
+                    activeQ.options.forEachIndexed { optIdx, optText ->
+                        val isPicked = picked == optIdx
+                        val isCorrect = optIdx == activeQ.correctIndex
+                        val borderClr = when {
+                            !isAnswered -> Color.White.copy(alpha = 0.14f)
+                            isCorrect -> LoomPalette.Emerald
+                            isPicked -> LoomPalette.Coral
+                            else -> Color.White.copy(alpha = 0.08f)
+                        }
+                        val bgClr = when {
+                            !isAnswered -> Color.White.copy(alpha = 0.04f)
+                            isCorrect -> LoomPalette.Emerald.copy(alpha = 0.15f)
+                            isPicked -> LoomPalette.Coral.copy(alpha = 0.15f)
+                            else -> Color.White.copy(alpha = 0.02f)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bgClr,
+                            border = BorderStroke(if (isAnswered && (isCorrect || isPicked)) 1.5.dp else 1.dp, borderClr),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pressScale()
+                                .clickable(enabled = !isAnswered) { onSelectOption(qIdx, optIdx) },
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = borderClr.copy(alpha = if (isAnswered && (isCorrect || isPicked)) 0.9f else 0.18f),
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = letters.getOrElse(optIdx) { "${optIdx + 1}" },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isAnswered && (isCorrect || isPicked)) LoomPalette.AbyssalBg else LoomPalette.ChalkText,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = optText,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = LoomPalette.ChalkText,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (isAnswered && isCorrect) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Correct", tint = LoomPalette.Emerald, modifier = Modifier.size(18.dp))
+                                } else if (isAnswered && isPicked) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Wrong", tint = LoomPalette.Coral, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isAnswered) {
+                    val userCorrect = picked == activeQ.correctIndex
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background((if (userCorrect) LoomPalette.Emerald else LoomPalette.Gold).copy(alpha = 0.10f))
+                            .border(1.dp, (if (userCorrect) LoomPalette.Emerald else LoomPalette.Gold).copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = if (userCorrect) "SPOT ON! EXPERT REASON" else "NOT QUITE — EXPERT REASON",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.06.em,
+                            color = if (userCorrect) LoomPalette.Emerald else LoomPalette.GoldBright,
+                        )
+                        Text(
+                            text = activeQ.explanation,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = LoomPalette.ChalkText,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { onAskVoiceExplanation(activeQ) },
+                                border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Explain on Buds", fontSize = 11.5.sp, color = LoomPalette.Aqua)
+                            }
+                            Button(
+                                onClick = onNextQuestion,
+                                colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.GoldBright, contentColor = LoomPalette.AbyssalBg),
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = if (qIdx == total - 1) "See Result →" else "Next Question →",
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        OutlinedButton(
+                            onClick = onGenerateFresh,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Icon(Icons.Rounded.Replay, contentDescription = null, tint = LoomPalette.TextSecondary, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New Set", fontSize = 11.sp, color = LoomPalette.TextSecondary)
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

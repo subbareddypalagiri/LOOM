@@ -4,6 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.chevi.app.brain.LlmRequestContext
+import com.chevi.app.brain.LlmStreamEvent
+import com.chevi.app.brain.RoutingLlmClient
+import com.chevi.app.data.SettingsStore
+import com.chevi.app.data.UsageTracker
 import com.chevi.app.diagnostics.CheviLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,6 +66,60 @@ data class StudentNote(
     val createdMs: Long,
 )
 
+enum class SketchKind {
+    FLOW_PIPELINE,
+    MEMORY_MAP,
+    FLOW_BRANCH,
+    ARRAY_TRACE,
+    COMPARE_SPLIT,
+    GRAPH_TREE,
+}
+
+data class SketchBox(
+    val label: String,
+    val detail: String = "",
+    val zone: String = "main",
+    val active: Boolean = false,
+)
+
+data class SketchArrow(
+    val fromIndex: Int,
+    val toIndex: Int,
+    val label: String = "",
+    val dashed: Boolean = false,
+)
+
+data class ChalkSketchSpec(
+    val kind: SketchKind = SketchKind.FLOW_PIPELINE,
+    val title: String = "",
+    val leftHeader: String = "",
+    val rightHeader: String = "",
+    val boxes: List<SketchBox> = emptyList(),
+    val arrows: List<SketchArrow> = emptyList(),
+    val footerNote: String = "",
+) {
+    val isNotEmpty: Boolean get() = boxes.isNotEmpty()
+}
+
+data class DeepStep(
+    val stepNumber: Int,
+    val title: String,
+    val headline: String,
+    val intuition: String,
+    val underTheHood: String = "",
+    val watchOut: String = "",
+    val codeTrace: String = "",
+    val sketch: ChalkSketchSpec = ChalkSketchSpec(),
+)
+
+data class LearnQuizQuestion(
+    val question: String,
+    val codeSnippet: String = "",
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String,
+)
+
 data class MasterSyllabusTemplate(
     val id: String,
     val displayTitle: String,
@@ -84,6 +143,15 @@ data class LearnBoardState(
     val practiceQuestion: String = "",
     val diagramTitle: String = "",
     val diagramFlow: String = "",
+    val mainSketch: ChalkSketchSpec = ChalkSketchSpec(),
+    val deepSteps: List<DeepStep> = emptyList(),
+    val activeDeepStepIndex: Int = 0,
+    val isGeneratingDeep: Boolean = false,
+    val quizQuestions: List<LearnQuizQuestion> = emptyList(),
+    val quizCurrentIndex: Int = 0,
+    val quizSelectedAnswers: Map<Int, Int> = emptyMap(),
+    val isGeneratingQuiz: Boolean = false,
+    val isQuizOpen: Boolean = false,
     val diagramImagePath: String = "",
     val diagramImageUrl: String = "",
     val diagramCaption: String = "",
@@ -517,6 +585,329 @@ object LearnAnythingParser {
         }.take(16)
     }
 
+    fun parseSketchSpec(
+        rawJson: String,
+        fallbackFlow: String = "",
+        fallbackTitle: String = "",
+        topicHint: String = "",
+    ): ChalkSketchSpec {
+        val trimmed = stripJsonFence(rawJson)
+        if (trimmed.startsWith("{")) {
+            val parsed = runCatching { parseSketchObject(JSONObject(trimmed), fallbackTitle) }.getOrNull()
+            if (parsed != null && parsed.boxes.isNotEmpty()) return parsed
+        }
+        return buildSmartSketchForTopic(topicHint.ifBlank { fallbackTitle }, fallbackFlow, fallbackTitle)
+    }
+
+    private fun parseSketchObject(obj: JSONObject, defaultTitle: String): ChalkSketchSpec? {
+        val kindRaw = obj.optString("kind", obj.optString("sketch_type", obj.optString("type", "")))
+            .trim()
+            .uppercase()
+        val kind = when {
+            "MEM" in kindRaw || "STACK" in kindRaw || "HEAP" in kindRaw || "POINTER" in kindRaw -> SketchKind.MEMORY_MAP
+            "BRANCH" in kindRaw || "DECISION" in kindRaw || "IF" in kindRaw || "LOOP" in kindRaw -> SketchKind.FLOW_BRANCH
+            "ARRAY" in kindRaw || "TRACE" in kindRaw || "CELL" in kindRaw || "INDEX" in kindRaw -> SketchKind.ARRAY_TRACE
+            "COMPARE" in kindRaw || "VS" in kindRaw || "SPLIT" in kindRaw || "DIFF" in kindRaw -> SketchKind.COMPARE_SPLIT
+            "GRAPH" in kindRaw || "TREE" in kindRaw || "NODE" in kindRaw || "LINKED" in kindRaw -> SketchKind.GRAPH_TREE
+            else -> SketchKind.FLOW_PIPELINE
+        }
+        val title = obj.optString("title", defaultTitle).trim()
+        val leftHeader = obj.optString("left_header", obj.optString("leftHeader", "")).trim()
+        val rightHeader = obj.optString("right_header", obj.optString("rightHeader", "")).trim()
+        val footer = obj.optString("footer", obj.optString("footerNote", "")).trim()
+
+        val boxesArr = obj.optJSONArray("boxes") ?: obj.optJSONArray("nodes") ?: JSONArray()
+        val boxes = (0 until boxesArr.length()).mapNotNull { i ->
+            when (val el = boxesArr.get(i)) {
+                is JSONObject -> {
+                    val lbl = el.optString("label", el.optString("name", el.optString("title", ""))).trim()
+                    if (lbl.isBlank()) null
+                    else SketchBox(
+                        label = lbl,
+                        detail = el.optString("detail", el.optString("value", el.optString("sub", ""))).trim(),
+                        zone = el.optString("zone", el.optString("side", "main")).trim().lowercase(),
+                        active = el.optBoolean("active", false),
+                    )
+                }
+                else -> {
+                    val lbl = el.toString().trim()
+                    if (lbl.isBlank()) null else SketchBox(label = lbl)
+                }
+            }
+        }
+        if (boxes.isEmpty()) return null
+
+        val arrowsArr = obj.optJSONArray("arrows") ?: obj.optJSONArray("edges") ?: JSONArray()
+        val arrows = (0 until arrowsArr.length()).mapNotNull { i ->
+            val a = arrowsArr.optJSONObject(i) ?: return@mapNotNull null
+            val from = a.optInt("from", a.optInt("fromIndex", -1))
+            val to = a.optInt("to", a.optInt("toIndex", -1))
+            if (from in boxes.indices && to in boxes.indices) {
+                SketchArrow(
+                    fromIndex = from,
+                    toIndex = to,
+                    label = a.optString("label", "").trim(),
+                    dashed = a.optBoolean("dashed", false),
+                )
+            } else null
+        }
+
+        return ChalkSketchSpec(
+            kind = kind,
+            title = title,
+            leftHeader = leftHeader,
+            rightHeader = rightHeader,
+            boxes = boxes,
+            arrows = arrows,
+            footerNote = footer,
+        )
+    }
+
+    fun buildSmartSketchForTopic(
+        topic: String,
+        flow: String,
+        title: String = "",
+    ): ChalkSketchSpec {
+        val low = "$topic $title $flow".lowercase()
+        val nodes = parseDiagramFlows(flow).flatten().distinct()
+
+        if (("stack" in low && "heap" in low) || "variable" in low || "reference" in low || "string pool" in low || "memory" in low || "object" in low) {
+            val leftBoxes = mutableListOf<SketchBox>()
+            val rightBoxes = mutableListOf<SketchBox>()
+            if ("string" in low) {
+                leftBoxes += SketchBox("s1 = \"Hi\"", "Stack Ref", "left", true)
+                leftBoxes += SketchBox("s2 = \"Hi\"", "Reuses Pool", "left", true)
+                leftBoxes += SketchBox("s3 = new()", "New Ref", "left", false)
+                rightBoxes += SketchBox("Pool: \"Hi\"", "Immutable", "right", true)
+                rightBoxes += SketchBox("Heap: \"Hi\"", "Separate Copy", "right", false)
+                return ChalkSketchSpec(
+                    kind = SketchKind.MEMORY_MAP,
+                    title = title.ifBlank { "String Pool vs Heap Memory Sketch" },
+                    leftHeader = "STACK FRAMES",
+                    rightHeader = "HEAP & STRING POOL",
+                    boxes = leftBoxes + rightBoxes,
+                    arrows = listOf(SketchArrow(0, 3, "points"), SketchArrow(1, 3, "reuses"), SketchArrow(2, 4, "allocates", dashed = true)),
+                    footerNote = "Literals reuse the shared String Pool; new String() forces a new Heap object.",
+                )
+            }
+            leftBoxes += SketchBox(nodes.getOrElse(0) { "int x = 10" }, "Primitive value", "left", true)
+            leftBoxes += SketchBox(nodes.getOrElse(1) { "User obj" }, "0x4A2F addr", "left", true)
+            rightBoxes += SketchBox(nodes.getOrElse(2) { "Object Data" }, "Heap @ 0x4A2F", "right", true)
+            rightBoxes += SketchBox(nodes.getOrElse(3) { "Garbage / Free" }, "Unreferenced", "right", false)
+            return ChalkSketchSpec(
+                kind = SketchKind.MEMORY_MAP,
+                title = title.ifBlank { "Stack vs Heap Memory Sketch" },
+                leftHeader = "STACK (FAST)",
+                rightHeader = "HEAP (OBJECTS)",
+                boxes = leftBoxes + rightBoxes,
+                arrows = listOf(SketchArrow(1, 2, "reference pointer")),
+                footerNote = "Primitives live directly in Stack; Objects live in Heap while Stack holds their address.",
+            )
+        }
+
+        if ("if" in low || "switch" in low || "condition" in low || "control flow" in low || "loop" in low || "for" in low || "while" in low || "exception" in low || "try" in low) {
+            val cond = if ("loop" in low || "for" in low || "while" in low) "i < n ?" else if ("try" in low || "exception" in low) "Error thrown?" else "Condition true?"
+            val tBranch = if ("loop" in low || "for" in low || "while" in low) "Run Loop Body -> i++" else if ("try" in low) "catch (e) Handle" else "Run TRUE Block"
+            val fBranch = if ("loop" in low || "for" in low || "while" in low) "Exit Loop -> Next Line" else if ("try" in low) "Continue try -> finally" else "Run ELSE Block"
+            return ChalkSketchSpec(
+                kind = SketchKind.FLOW_BRANCH,
+                title = title.ifBlank { "Execution Branch Sketch" },
+                boxes = listOf(
+                    SketchBox(nodes.firstOrNull() ?: "Start / Input", "Entry state", "top", true),
+                    SketchBox(cond, "Decision check", "decision", true),
+                    SketchBox(tBranch, "TRUE path", "true", true),
+                    SketchBox(fBranch, "FALSE path", "false", false),
+                    SketchBox(nodes.lastOrNull() ?: "Next Statement", "Merge / Done", "bottom", false),
+                ),
+                footerNote = if ("loop" in low) "After loop body finishes, pointer loops back to test condition again." else "Only ONE branch executes per check; then control merges forward.",
+            )
+        }
+
+        if ("array" in low || "matrix" in low || "binary search" in low || "two pointer" in low || "sliding window" in low || "sort" in low) {
+            return ChalkSketchSpec(
+                kind = SketchKind.ARRAY_TRACE,
+                title = title.ifBlank { "Contiguous Memory & Pointer Trace" },
+                boxes = listOf(
+                    SketchBox("10", "idx 0 · L", "cell", true),
+                    SketchBox("24", "idx 1", "cell", false),
+                    SketchBox("38", "idx 2 · mid", "cell", true),
+                    SketchBox("51", "idx 3", "cell", false),
+                    SketchBox("72", "idx 4 · R", "cell", true),
+                ),
+                footerNote = "addr(i) = base + i × size  ->  Instant O(1) jump to any cell!",
+            )
+        }
+
+        if ("join" in low || "vs" in low || "abstract" in low || "polymorphism" in low || "inheritance" in low || "overload" in low || "list vs" in low) {
+            val leftTitle = if ("join" in low) "INNER JOIN" else if ("list" in low) "ArrayList" else "Left Concept"
+            val rightTitle = if ("join" in low) "LEFT JOIN" else if ("list" in low) "LinkedList" else "Right Concept"
+            return ChalkSketchSpec(
+                kind = SketchKind.COMPARE_SPLIT,
+                title = title.ifBlank { "Side-by-Side Comparison Sketch" },
+                leftHeader = leftTitle,
+                rightHeader = rightTitle,
+                boxes = listOf(
+                    SketchBox(nodes.getOrElse(0) { "$leftTitle Core" }, "Only matched / Direct O(1)", "left", true),
+                    SketchBox(nodes.getOrElse(1) { "Shared / Fast Read" }, "Low memory overhead", "left", false),
+                    SketchBox(nodes.getOrElse(2) { "$rightTitle Core" }, "Keep all left + NULLs / Pointers", "right", true),
+                    SketchBox(nodes.getOrElse(3) { "Flexible / Safer Match" }, "Extra structure / node links", "right", false),
+                ),
+                footerNote = "Pick the side whose trade-off matches your read vs write pattern.",
+            )
+        }
+
+        if ("tree" in low || "linked list" in low || "graph" in low || "bst" in low || "heap" in low || "trie" in low || "recursion" in low || "call stack" in low || "thread" in low) {
+            val labels = if (nodes.size >= 3) nodes.take(5) else listOf("Head / Root", "Node A", "Node B", "Node C", "Null / Base")
+            return ChalkSketchSpec(
+                kind = SketchKind.GRAPH_TREE,
+                title = title.ifBlank { "Connected Nodes Sketch" },
+                boxes = labels.mapIndexed { idx, lbl ->
+                    SketchBox(lbl, if (idx == 0) "Entry" else "Step ${idx + 1}", "node", idx <= 2)
+                },
+                footerNote = "Trace each pointer/edge carefully before changing references.",
+            )
+        }
+
+        val pipelineNodes = if (nodes.isNotEmpty()) nodes.take(6) else listOf("Input", "Process", "Transform", "Output")
+        return ChalkSketchSpec(
+            kind = SketchKind.FLOW_PIPELINE,
+            title = title.ifBlank { "Concept Architecture Sketch" },
+            boxes = pipelineNodes.mapIndexed { idx, n ->
+                SketchBox(n, "Stage ${idx + 1}", "main", idx == 0)
+            },
+            footerNote = if (flow.isNotBlank()) "Data/control flows left to right across each stage." else "",
+        )
+    }
+
+    fun parseDeepSteps(rawJson: String): List<DeepStep> {
+        val trimmed = stripJsonFence(rawJson)
+        if (trimmed.isBlank()) return emptyList()
+        val arr = runCatching {
+            when {
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("deep_steps")
+                        ?: obj.optJSONArray("steps")
+                        ?: JSONArray().put(obj)
+                }
+                else -> null
+            }
+        }.getOrNull() ?: return emptyList()
+
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val title = obj.optString("title", obj.optString("step_title", "")).trim()
+            val intuition = obj.optString("intuition", obj.optString("explanation", obj.optString("detail", ""))).trim()
+            if (title.isBlank() && intuition.isBlank()) return@mapNotNull null
+            val headline = obj.optString("headline", obj.optString("takeaway", title)).trim()
+            val underHood = obj.optString("under_the_hood", obj.optString("underTheHood", obj.optString("internals", ""))).trim()
+            val watchOut = obj.optString("watch_out", obj.optString("watchOut", obj.optString("mistake", ""))).trim()
+            val codeTrace = obj.optString("code_trace", obj.optString("codeTrace", obj.optString("code", ""))).trim()
+
+            val sketchRaw = obj.opt("sketch")
+            val sketchSpec = when (sketchRaw) {
+                is JSONObject -> parseSketchObject(sketchRaw, title) ?: buildSmartSketchForTopic(title, headline, title)
+                is String -> parseSketchSpec(sketchRaw, headline, title, title)
+                else -> {
+                    val skType = obj.optString("sketch_type", "")
+                    val skFlow = obj.optString("diagram_flow", obj.optString("flow", ""))
+                    if (skType.isNotBlank() || skFlow.isNotBlank()) {
+                        buildSmartSketchForTopic("$skType $title", skFlow, title)
+                    } else {
+                        buildSmartSketchForTopic("$title $intuition", headline, title)
+                    }
+                }
+            }
+
+            DeepStep(
+                stepNumber = obj.optInt("step", obj.optInt("stepNumber", i + 1)),
+                title = title.ifBlank { "Step ${i + 1}" },
+                headline = headline,
+                intuition = intuition,
+                underTheHood = underHood,
+                watchOut = watchOut,
+                codeTrace = codeTrace,
+                sketch = sketchSpec,
+            )
+        }.mapIndexed { idx, s -> s.copy(stepNumber = idx + 1) }
+    }
+
+    fun parseQuizQuestions(rawJson: String): List<LearnQuizQuestion> {
+        val trimmed = stripJsonFence(rawJson)
+        if (trimmed.isBlank()) return emptyList()
+        val arr = runCatching {
+            when {
+                trimmed.startsWith("[") -> JSONArray(trimmed)
+                trimmed.startsWith("{") -> {
+                    val obj = JSONObject(trimmed)
+                    obj.optJSONArray("questions")
+                        ?: obj.optJSONArray("quiz")
+                        ?: JSONArray().put(obj)
+                }
+                else -> null
+            }
+        }.getOrNull() ?: return emptyList()
+
+        return (0 until arr.length()).mapNotNull { i ->
+            val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+            val q = obj.optString("question", obj.optString("q", "")).trim()
+            val optArr = obj.optJSONArray("options") ?: obj.optJSONArray("choices") ?: return@mapNotNull null
+            val opts = (0 until optArr.length()).mapNotNull { idx ->
+                optArr.optString(idx).trim().takeIf { it.isNotBlank() }
+            }
+            if (q.isBlank() || opts.size < 2) return@mapNotNull null
+            val rawCorrect = obj.optInt(
+                "correct_index",
+                obj.optInt("correctIndex", obj.optInt("answer_index", -1)),
+            )
+            val correctIdx = if (rawCorrect in opts.indices) {
+                rawCorrect
+            } else {
+                val ansStr = obj.optString("answer", obj.optString("correct_answer", "")).trim()
+                val byLetter = when (ansStr.uppercase()) {
+                    "A" -> 0
+                    "B" -> 1
+                    "C" -> 2
+                    "D" -> 3
+                    else -> -1
+                }
+                if (byLetter in opts.indices) byLetter
+                else opts.indexOfFirst { it.equals(ansStr, ignoreCase = true) }.takeIf { it >= 0 } ?: 0
+            }
+            LearnQuizQuestion(
+                question = q,
+                codeSnippet = obj.optString("code_snippet", obj.optString("codeSnippet", obj.optString("code", ""))).trim(),
+                options = opts.take(4),
+                correctIndex = correctIdx.coerceIn(0, (opts.size - 1).coerceAtLeast(0)),
+                explanation = obj.optString("explanation", obj.optString("reason", "Check the core rule in this chapter.")).trim(),
+            )
+        }
+    }
+
+    fun stripJsonFence(raw: String): String {
+        var s = raw.trim()
+        if (s.startsWith("```")) {
+            s = s.removePrefix("```json").removePrefix("```JSON").removePrefix("```").trim()
+            val endFence = s.lastIndexOf("```")
+            if (endFence >= 0) s = s.substring(0, endFence).trim()
+        }
+        val firstBrace = s.indexOf('{')
+        val firstBracket = s.indexOf('[')
+        val start = when {
+            firstBracket >= 0 && (firstBrace < 0 || firstBracket < firstBrace) -> firstBracket
+            firstBrace >= 0 -> firstBrace
+            else -> 0
+        }
+        val lastBrace = s.lastIndexOf('}')
+        val lastBracket = s.lastIndexOf(']')
+        val end = maxOf(lastBrace, lastBracket)
+        if (start > 0 || (end in (start + 1) until s.length - 1)) {
+            if (end > start) s = s.substring(start, end + 1)
+        }
+        return s.trim()
+    }
+
     fun parseWikimediaDiagramJson(rawJson: String): FetchedDiagramInfo? {
         return runCatching {
             val pages = JSONObject(rawJson).optJSONObject("query")?.optJSONObject("pages") ?: return null
@@ -783,6 +1174,133 @@ object DiagramFetcher {
 }
 
 /**
+ * Generates clean starter deep-dive sketch steps and fallback chapter quizzes so interactive
+ * Deep Explanation & Quiz work reliably on tap even before AI tools stream.
+ */
+object MasterDeepSketchFactory {
+    fun buildStarterDeepSteps(
+        courseTitle: String,
+        chapterTitle: String,
+        flow: String,
+        liveCode: String = "",
+    ): List<DeepStep> {
+        val cleanCh = chapterTitle.replace(Regex("^Chapter\\s*\\d+\\s*[:.\\-]?\\s*", RegexOption.IGNORE_CASE), "").trim()
+        val mainSketch = LearnAnythingParser.buildSmartSketchForTopic("$courseTitle $cleanCh", flow, cleanCh)
+        val traceSketch = ChalkSketchSpec(
+            kind = when (mainSketch.kind) {
+                SketchKind.MEMORY_MAP -> SketchKind.ARRAY_TRACE
+                SketchKind.FLOW_BRANCH -> SketchKind.FLOW_BRANCH
+                else -> SketchKind.MEMORY_MAP
+            },
+            title = "$cleanCh — Inside Memory & Runtime",
+            leftHeader = "PROGRAM CODE / STACK",
+            rightHeader = "INTERNAL EXECUTION",
+            boxes = listOf(
+                SketchBox("Input / Call", "Triggers rule", "left", true),
+                SketchBox("State Update", "Allocated / Checked", "left", true),
+                SketchBox("Engine Action", "Core work runs", "right", true),
+                SketchBox("Final Result", "Returned cleanly", "right", false),
+            ),
+            arrows = listOf(SketchArrow(0, 2, "dispatches"), SketchArrow(1, 3, "produces")),
+            footerNote = "Step through each state change slowly to lock in the mental model.",
+        )
+        val pitfallSketch = ChalkSketchSpec(
+            kind = SketchKind.COMPARE_SPLIT,
+            title = "Expert vs Beginner Mistake",
+            leftHeader = "COMMON TRAP",
+            rightHeader = "EXPERT HABIT",
+            boxes = listOf(
+                SketchBox("Memorizing Syntax", "Breaks on edge cases", "left", false),
+                SketchBox("Skipping Trace", "Hard-to-spot bugs", "left", false),
+                SketchBox("Trace State Step-by-Step", "Predicts exact output", "right", true),
+                SketchBox("Verify Edge Inputs", "Null, 0, empty, bounds", "right", true),
+            ),
+            footerNote = "Great engineers always trace what happens at step 1, middle, and boundary.",
+        )
+        return listOf(
+            DeepStep(
+                stepNumber = 1,
+                title = "Big Picture & Mental Model",
+                headline = "Understand WHY $cleanCh exists before syntax",
+                intuition = "Every feature in $courseTitle solves one real problem cleanly. Instead of memorizing rules, picture the data moving across the sketch above from start to finish.",
+                underTheHood = "At runtime, each stage transforms your input step by step with predictable state — nothing happens magically.",
+                watchOut = "Don't jump straight to coding before picturing what goes in and what comes out.",
+                codeTrace = liveCode.lines().take(5).joinToString("\n"),
+                sketch = mainSketch,
+            ),
+            DeepStep(
+                stepNumber = 2,
+                title = "Under the Hood: Step-by-Step Execution",
+                headline = "How memory, pointers, or control flow actually move",
+                intuition = "Watch what happens inside memory when $cleanCh runs: each instruction either reads an existing value, opens a new frame/slot, or routes execution down a branch.",
+                underTheHood = "Understanding this internal transition lets you trace ANY tricky interview or real-world problem by hand.",
+                watchOut = "Forgetting initial values or mutating shared state causes 80% of beginner bugs here.",
+                codeTrace = liveCode.lines().drop(1).take(6).joinToString("\n"),
+                sketch = traceSketch,
+            ),
+            DeepStep(
+                stepNumber = 3,
+                title = "Expert Edge Cases & Pro Habit",
+                headline = "What separates an expert from guessing",
+                intuition = "Once the normal flow makes sense, experts immediately ask: What breaks when input is empty, huge, null, or repeated?",
+                underTheHood = "Checking boundary behavior protects both correctness and performance in real projects.",
+                watchOut = "Tap 'Generate Deep Sketches' below to get AI custom deep-dive diagrams tailored to your exact question!",
+                sketch = pitfallSketch,
+            ),
+        )
+    }
+
+    fun buildFallbackQuiz(
+        courseTitle: String,
+        chapterTitle: String,
+        preferredLanguage: String,
+    ): List<LearnQuizQuestion> {
+        val topic = chapterTitle.replace(Regex("^Chapter\\s*\\d+\\s*[:.\\-]?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            .ifBlank { courseTitle.ifBlank { "Core Programming" } }
+        val langNote = if (preferredLanguage.equals("Telugu", ignoreCase = true) || preferredLanguage.equals("Tenglish", ignoreCase = true)) {
+            "Concept clear ga ardam cheskovali — logic & execution flow main."
+        } else {
+            "Focus on core behavior and step-by-step execution."
+        }
+        return listOf(
+            LearnQuizQuestion(
+                question = "In '$topic', what is the best way to predict exact program behavior before running code?",
+                options = listOf(
+                    "Trace inputs -> state/memory updates -> output step-by-step",
+                    "Memorize keywords without checking data flow",
+                    "Guess based on variable names alone",
+                    "Ignore edge cases and compile repeatedly",
+                ),
+                correctIndex = 0,
+                explanation = "Step-by-step state & flow tracing guarantees you understand why an output happens. $langNote",
+            ),
+            LearnQuizQuestion(
+                question = "When learning '$topic' in ${courseTitle.ifBlank { "this subject" }}, what should you check FIRST when debugging unexpected output?",
+                options = listOf(
+                    "Change random lines until errors vanish",
+                    "Inspect initial inputs, loop/branch conditions, and intermediate state",
+                    "Delete comments and rename files",
+                    "Skip testing boundary inputs",
+                ),
+                correctIndex = 1,
+                explanation = "Almost every bug in '$topic' comes from wrong initial assumptions, boundary conditions, or uninspected intermediate state.",
+            ),
+            LearnQuizQuestion(
+                question = "Why do experts draw diagrams / memory sketches for '$topic'?",
+                options = listOf(
+                    "To make notes look decorative",
+                    "Because code cannot be tested on a computer",
+                    "To visualize references, branches, and state changes unambiguously",
+                    "To avoid writing examples",
+                ),
+                correctIndex = 2,
+                explanation = "Visual sketches expose hidden pointers, data ownership, and branch transitions immediately.",
+            ),
+        )
+    }
+}
+
+/**
  * Reactive, thread-safe persistent store backing Loom's Learn Anything classroom & Live Blackboard.
  */
 class LearnStore private constructor(context: Context) {
@@ -912,6 +1430,9 @@ class LearnStore private constructor(context: Context) {
         diagramFlow: String,
         diagramSearchQuery: String,
         clearPrevious: Boolean = false,
+        sketchJson: String = "",
+        deepStepsJson: String = "",
+        quizJson: String = "",
     ): LearnBoardState {
         val reqSeq = ++activeDiagramRequestSeq
         val rev = ++boardRevisionSeq
@@ -934,6 +1455,9 @@ class LearnStore private constructor(context: Context) {
                 boardRevision = rev,
                 nowMs = now,
                 clearPrevious = clearPrevious,
+                sketchJson = sketchJson,
+                deepStepsJson = deepStepsJson,
+                quizJson = quizJson,
             )
         }
 
@@ -949,6 +1473,235 @@ class LearnStore private constructor(context: Context) {
             fetchDiagramAsync(queryToFetch, next.currentChapterNumber, reqSeq)
         }
         return next
+    }
+
+    fun setActiveDeepStep(index: Int) {
+        updateAndSave { cur ->
+            if (cur.deepSteps.isEmpty()) cur
+            else cur.copy(activeDeepStepIndex = index.coerceIn(0, cur.deepSteps.lastIndex))
+        }
+    }
+
+    fun advanceDeepStep(): Boolean {
+        var moved = false
+        updateAndSave { cur ->
+            if (cur.deepSteps.isNotEmpty() && cur.activeDeepStepIndex < cur.deepSteps.lastIndex) {
+                moved = true
+                cur.copy(activeDeepStepIndex = cur.activeDeepStepIndex + 1)
+            } else {
+                cur
+            }
+        }
+        return moved
+    }
+
+    fun generateDeepExplanationAsync() {
+        val snap = _state.value
+        val topicTitle = snap.lessonTitle.ifBlank {
+            snap.chapters.firstOrNull { it.number == snap.currentChapterNumber }?.title
+                ?: snap.courseTitle.ifBlank { "Concept" }
+        }
+        val subject = snap.courseTitle.ifBlank { topicTitle }
+        val lang = snap.preferredLanguage.ifBlank { "Telugu" }
+        val targetChapter = snap.currentChapterNumber
+        updateLiveOnly { it.copy(isGeneratingDeep = true, lastBoardError = "") }
+
+        scope.launch {
+            val llmPrompt = buildString {
+                append("Create a 4-step DEEP EXPERT teaching sequence with visual blackboard sketches for '$topicTitle' in '$subject' tailored for a student learning in '$lang'.\n")
+                append("Do NOT rush through short summary bullets. Teach like a master senior engineer drawing step-by-step on a chalkboard: explain WHY, HOW memory/flow moves step-by-step, and common pitfalls.\n")
+                append("Output ONLY valid JSON array of 4 objects. Each object schema:\n")
+                append("{\n")
+                append("  \"step\": 1,\n")
+                append("  \"title\": \"Step 1: short clear phase title\",\n")
+                append("  \"headline\": \"1-line crisp mental model\",\n")
+                append("  \"intuition\": \"2-4 simple, clear, deep sentences explaining the idea like an expert talking to a friend (no clumsy walls of jargon)\",\n")
+                append("  \"under_the_hood\": \"2 sentences showing internal memory, pointers, stack/heap, or runtime mechanics\",\n")
+                append("  \"watch_out\": \"1 common beginner mistake + how to avoid it\",\n")
+                append("  \"code_trace\": \"short 3-6 line snippet illustrating THIS step\",\n")
+                append("  \"sketch\": {\n")
+                append("    \"kind\": \"ONE OF: MEMORY_MAP | FLOW_BRANCH | ARRAY_TRACE | COMPARE_SPLIT | GRAPH_TREE | FLOW_PIPELINE\",\n")
+                append("    \"title\": \"Short sketch title\",\n")
+                append("    \"left_header\": \"Left zone header (for MEMORY_MAP / COMPARE_SPLIT)\",\n")
+                append("    \"right_header\": \"Right zone header (for MEMORY_MAP / COMPARE_SPLIT)\",\n")
+                append("    \"boxes\": [{\"label\":\"short box label\",\"detail\":\"2-4 word subtext\",\"zone\":\"left|right|top|decision|true|false|bottom|cell|node|main\",\"active\":true}],\n")
+                append("    \"arrows\": [{\"from\":0,\"to\":2,\"label\":\"pointer/flow\",\"dashed\":false}],\n")
+                append("    \"footer\": \"1-line chalk takeaway under the sketch\"\n")
+                append("  }\n")
+                append("}")
+            }
+
+            val aiSteps = runCatching {
+                val raw = callStructuredLlm(
+                    systemPrompt = "You are a master Computer Science & Engineering blackboard educator. Return ONLY valid JSON (no markdown fences).",
+                    userPrompt = llmPrompt,
+                )
+                LearnAnythingParser.parseDeepSteps(raw)
+            }.getOrDefault(emptyList())
+
+            val finalSteps = if (aiSteps.size >= 2) {
+                aiSteps
+            } else {
+                MasterDeepSketchFactory.buildStarterDeepSteps(
+                    courseTitle = subject,
+                    chapterTitle = topicTitle,
+                    flow = snap.diagramFlow,
+                    liveCode = snap.liveExampleCode,
+                )
+            }
+
+            updateAndSave { cur ->
+                if (cur.currentChapterNumber != targetChapter) cur.copy(isGeneratingDeep = false)
+                else cur.copy(
+                    isGeneratingDeep = false,
+                    deepSteps = finalSteps,
+                    activeDeepStepIndex = 0,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
+    fun openQuizPanel() {
+        val snap = _state.value
+        updateLiveOnly { it.copy(isQuizOpen = true) }
+        if (snap.quizQuestions.isEmpty()) {
+            generateQuizAsync(forceRefresh = true)
+        }
+    }
+
+    fun closeQuizPanel() {
+        updateLiveOnly { it.copy(isQuizOpen = false) }
+    }
+
+    fun selectQuizOption(questionIndex: Int, optionIndex: Int) {
+        updateAndSave { cur ->
+            if (questionIndex !in cur.quizQuestions.indices) cur
+            else cur.copy(
+                quizSelectedAnswers = cur.quizSelectedAnswers + (questionIndex to optionIndex),
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun nextQuizQuestion() {
+        updateAndSave { cur ->
+            if (cur.quizQuestions.isEmpty()) cur
+            else cur.copy(
+                quizCurrentIndex = (cur.quizCurrentIndex + 1).coerceAtMost(cur.quizQuestions.size),
+            )
+        }
+    }
+
+    fun retryQuiz() {
+        updateAndSave { cur ->
+            cur.copy(
+                quizCurrentIndex = 0,
+                quizSelectedAnswers = emptyMap(),
+            )
+        }
+    }
+
+    fun setQuizQuestions(questions: List<LearnQuizQuestion>, openPanel: Boolean = true) {
+        if (questions.isEmpty()) return
+        updateAndSave { cur ->
+            cur.copy(
+                quizQuestions = questions,
+                quizCurrentIndex = 0,
+                quizSelectedAnswers = emptyMap(),
+                isGeneratingQuiz = false,
+                isQuizOpen = openPanel || cur.isQuizOpen,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    fun generateQuizAsync(forceRefresh: Boolean = false) {
+        val cur = _state.value
+        if (cur.isGeneratingQuiz && !forceRefresh) return
+        val topicTitle = cur.lessonTitle.ifBlank {
+            cur.chapters.firstOrNull { it.number == cur.currentChapterNumber }?.title
+                ?: cur.courseTitle.ifBlank { "Core Programming" }
+        }
+        val subject = cur.courseTitle.ifBlank { topicTitle }
+        val lang = cur.preferredLanguage.ifBlank { "Telugu" }
+        val targetChapter = cur.currentChapterNumber
+
+        updateLiveOnly {
+            it.copy(
+                isQuizOpen = true,
+                isGeneratingQuiz = true,
+                quizCurrentIndex = 0,
+                quizSelectedAnswers = emptyMap(),
+            )
+        }
+
+        scope.launch {
+            val notesHint = cur.boardPoints.take(5).joinToString(" | ")
+            val prompt = buildString {
+                append("Create 4 crisp multiple-choice quiz questions testing real understanding (not rote memorization) of '$topicTitle' in '$subject' for a learner in '$lang'.\n")
+                if (notesHint.isNotBlank()) append("Chapter notes: $notesHint\n")
+                append("Include at least 2 code-trace / output or bug-spotting questions if applicable.\n")
+                append("Return ONLY a JSON array of 4 objects with schema:\n")
+                append("[{\"question\":\"...\",\"code_snippet\":\"optional short 2-5 line code or empty\",\"options\":[\"A text\",\"B text\",\"C text\",\"D text\"],\"correct_index\":0,\"explanation\":\"clear 2-sentence expert explanation why\"}]")
+            }
+
+            val parsed = runCatching {
+                val raw = callStructuredLlm(
+                    systemPrompt = "You are an expert technical instructor. Output ONLY valid JSON array with 4 quiz objects (no markdown fences).",
+                    userPrompt = prompt,
+                )
+                LearnAnythingParser.parseQuizQuestions(raw)
+            }.getOrDefault(emptyList())
+
+            val finalQuiz = if (parsed.isNotEmpty()) {
+                parsed
+            } else {
+                MasterDeepSketchFactory.buildFallbackQuiz(subject, topicTitle, lang)
+            }
+
+            updateAndSave { st ->
+                if (st.currentChapterNumber != targetChapter) st.copy(isGeneratingQuiz = false)
+                else st.copy(
+                    quizQuestions = finalQuiz,
+                    quizCurrentIndex = 0,
+                    quizSelectedAnswers = emptyMap(),
+                    isGeneratingQuiz = false,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
+        }
+    }
+
+    private suspend fun callStructuredLlm(
+        systemPrompt: String,
+        userPrompt: String,
+    ): String {
+        val settings = SettingsStore.get(appContext).current()
+        val usage = UsageTracker.get(appContext).usage.value
+        val reqCtx = LlmRequestContext(
+            clientId = usage.clientId,
+            dailyVoiceSeconds = usage.voiceSeconds,
+            dailyRequests = usage.requests,
+        )
+        val messages = JSONArray().put(
+            JSONObject()
+                .put("role", "user")
+                .put("content", userPrompt),
+        )
+        val sb = StringBuilder()
+        RoutingLlmClient().streamTurn(
+            messages = messages,
+            systemPrompt = systemPrompt,
+            tools = JSONArray(),
+            settings = settings,
+            requestContext = reqCtx,
+        ).collect { ev ->
+            if (ev is LlmStreamEvent.TextDelta) {
+                sb.append(ev.text)
+            }
+        }
+        return sb.toString()
     }
 
     fun beginLiveTeachingTurn(resetTranscript: Boolean = true) {
@@ -1066,6 +1819,16 @@ class LearnStore private constructor(context: Context) {
                 } else {
                     listOf("Topic Overview — ${ch.title}: Preparing complete classroom breakdown...")
                 }
+                val starterSketch = LearnAnythingParser.buildSmartSketchForTopic(
+                    "${cur.courseTitle} ${ch.title}",
+                    ch.defaultDiagramFlow,
+                    ch.title,
+                )
+                val starterDeep = MasterDeepSketchFactory.buildStarterDeepSteps(
+                    courseTitle = cur.courseTitle.ifBlank { ch.title },
+                    chapterTitle = ch.title,
+                    flow = ch.defaultDiagramFlow,
+                )
                 cur.copy(
                     currentChapterNumber = chapterNumber,
                     activeScreen = LearnScreen.BLACKBOARD,
@@ -1078,6 +1841,15 @@ class LearnStore private constructor(context: Context) {
                     practiceQuestion = "",
                     diagramTitle = ch.title,
                     diagramFlow = ch.defaultDiagramFlow,
+                    mainSketch = starterSketch,
+                    deepSteps = starterDeep,
+                    activeDeepStepIndex = 0,
+                    isGeneratingDeep = false,
+                    quizQuestions = emptyList(),
+                    quizCurrentIndex = 0,
+                    quizSelectedAnswers = emptyMap(),
+                    isGeneratingQuiz = false,
+                    isQuizOpen = false,
                     diagramImagePath = "",
                     diagramImageUrl = "",
                     diagramCaption = "",
@@ -1218,6 +1990,10 @@ class LearnStore private constructor(context: Context) {
             .put("diagramStatus", state.diagramStatus)
             .put("boardRevision", state.boardRevision)
             .put("liveBoardTranscript", state.liveBoardTranscript)
+            .put("mainSketch", serializeSketch(state.mainSketch))
+            .put("deepSteps", serializeDeepSteps(state.deepSteps))
+            .put("activeDeepStepIndex", state.activeDeepStepIndex)
+            .put("quizQuestions", serializeQuiz(state.quizQuestions))
             .put("updatedAtMs", state.updatedAtMs)
 
         val chArr = JSONArray()
@@ -1282,14 +2058,30 @@ class LearnStore private constructor(context: Context) {
             val screen = runCatching {
                 LearnScreen.valueOf(root.optString("activeScreen", LearnScreen.SYLLABUS.name))
             }.getOrDefault(LearnScreen.SYLLABUS)
+            val loadedCourse = root.optString("courseTitle")
+            val loadedTitle = root.optString("lessonTitle")
+            val loadedFlow = root.optString("diagramFlow")
+            val rawMainSketch = root.optJSONObject("mainSketch")?.toString().orEmpty()
+            val mainSketch = if (rawMainSketch.isNotBlank()) {
+                LearnAnythingParser.parseSketchSpec(rawMainSketch, loadedFlow, loadedTitle, "$loadedCourse $loadedTitle")
+            } else if (loadedFlow.isNotBlank()) {
+                LearnAnythingParser.buildSmartSketchForTopic("$loadedCourse $loadedTitle", loadedFlow, loadedTitle)
+            } else {
+                ChalkSketchSpec()
+            }
+            val deepArrRaw = root.optJSONArray("deepSteps")?.toString().orEmpty()
+            val loadedDeep = if (deepArrRaw.isNotBlank()) LearnAnythingParser.parseDeepSteps(deepArrRaw) else emptyList()
+            val quizArrRaw = root.optJSONArray("quizQuestions")?.toString().orEmpty()
+            val loadedQuiz = if (quizArrRaw.isNotBlank()) LearnAnythingParser.parseQuizQuestions(quizArrRaw) else emptyList()
+
             val state = LearnBoardState(
-                courseTitle = root.optString("courseTitle"),
+                courseTitle = loadedCourse,
                 preferredLanguage = root.optString("preferredLanguage", "Telugu"),
                 activeScreen = screen,
                 syllabusSource = root.optString("syllabusSource"),
                 chapters = chapters,
                 currentChapterNumber = root.optInt("currentChapterNumber", 1),
-                lessonTitle = root.optString("lessonTitle"),
+                lessonTitle = loadedTitle,
                 boardPoints = points,
                 analogy = root.optString("analogy"),
                 liveExampleCode = root.optString("liveExampleCode"),
@@ -1297,7 +2089,11 @@ class LearnStore private constructor(context: Context) {
                 exampleWalkthrough = root.optString("exampleWalkthrough"),
                 practiceQuestion = root.optString("practiceQuestion"),
                 diagramTitle = root.optString("diagramTitle"),
-                diagramFlow = root.optString("diagramFlow"),
+                diagramFlow = loadedFlow,
+                mainSketch = mainSketch,
+                deepSteps = loadedDeep,
+                activeDeepStepIndex = root.optInt("activeDeepStepIndex", 0).coerceIn(0, (loadedDeep.size - 1).coerceAtLeast(0)),
+                quizQuestions = loadedQuiz,
                 diagramImagePath = root.optString("diagramImagePath"),
                 diagramImageUrl = root.optString("diagramImageUrl"),
                 diagramCaption = root.optString("diagramCaption"),
@@ -1324,6 +2120,70 @@ class LearnStore private constructor(context: Context) {
             instance ?: synchronized(this) {
                 instance ?: LearnStore(context).also { instance = it }
             }
+
+        fun serializeSketch(sketch: ChalkSketchSpec): JSONObject {
+            val boxArr = JSONArray()
+            sketch.boxes.forEach { b ->
+                boxArr.put(
+                    JSONObject()
+                        .put("label", b.label)
+                        .put("detail", b.detail)
+                        .put("zone", b.zone)
+                        .put("active", b.active),
+                )
+            }
+            val arrArr = JSONArray()
+            sketch.arrows.forEach { a ->
+                arrArr.put(
+                    JSONObject()
+                        .put("from", a.fromIndex)
+                        .put("to", a.toIndex)
+                        .put("label", a.label)
+                        .put("dashed", a.dashed),
+                )
+            }
+            return JSONObject()
+                .put("kind", sketch.kind.name)
+                .put("title", sketch.title)
+                .put("left_header", sketch.leftHeader)
+                .put("right_header", sketch.rightHeader)
+                .put("boxes", boxArr)
+                .put("arrows", arrArr)
+                .put("footer", sketch.footerNote)
+        }
+
+        fun serializeDeepSteps(steps: List<DeepStep>): JSONArray {
+            val arr = JSONArray()
+            steps.forEach { st ->
+                arr.put(
+                    JSONObject()
+                        .put("step", st.stepNumber)
+                        .put("title", st.title)
+                        .put("headline", st.headline)
+                        .put("intuition", st.intuition)
+                        .put("under_the_hood", st.underTheHood)
+                        .put("watch_out", st.watchOut)
+                        .put("code_trace", st.codeTrace)
+                        .put("sketch", serializeSketch(st.sketch)),
+                )
+            }
+            return arr
+        }
+
+        fun serializeQuiz(questions: List<LearnQuizQuestion>): JSONArray {
+            val arr = JSONArray()
+            questions.forEach { q ->
+                arr.put(
+                    JSONObject()
+                        .put("question", q.question)
+                        .put("code_snippet", q.codeSnippet)
+                        .put("options", JSONArray(q.options))
+                        .put("correct_index", q.correctIndex)
+                        .put("explanation", q.explanation),
+                )
+            }
+            return arr
+        }
 
         /**
          * Pure transition helper for starting/merging a course without dumping roadmap lines
@@ -1409,6 +2269,9 @@ class LearnStore private constructor(context: Context) {
             boardRevision: Long,
             nowMs: Long,
             clearPrevious: Boolean = false,
+            sketchJson: String = "",
+            deepStepsJson: String = "",
+            quizJson: String = "",
         ): LearnBoardState {
             val chNum = (chapterNumber ?: current.currentChapterNumber).coerceAtLeast(1)
             val chapterChanged = chNum != current.currentChapterNumber
@@ -1459,6 +2322,29 @@ class LearnStore private constructor(context: Context) {
                 !shouldResetPrev && current.diagramTitle.isNotBlank() -> current.diagramTitle
                 else -> chObj?.title ?: finalTitle
             }
+            val topicHint = "${current.courseTitle} ${chObj?.title ?: finalTitle}"
+            val finalSketch = when {
+                sketchJson.isNotBlank() -> LearnAnythingParser.parseSketchSpec(sketchJson, finalDiagramFlow, finalDiagramTitle, topicHint)
+                !shouldResetPrev && current.mainSketch.isNotEmpty && diagramFlow.isBlank() -> current.mainSketch
+                else -> LearnAnythingParser.buildSmartSketchForTopic(topicHint, finalDiagramFlow, finalDiagramTitle)
+            }
+            val parsedDeep = if (deepStepsJson.isNotBlank()) LearnAnythingParser.parseDeepSteps(deepStepsJson) else emptyList()
+            val finalDeep = when {
+                parsedDeep.isNotEmpty() -> parsedDeep
+                !shouldResetPrev && current.deepSteps.isNotEmpty() -> current.deepSteps
+                else -> MasterDeepSketchFactory.buildStarterDeepSteps(
+                    courseTitle = current.courseTitle.ifBlank { finalTitle },
+                    chapterTitle = finalTitle,
+                    flow = finalDiagramFlow,
+                    liveCode = finalCode,
+                )
+            }
+            val parsedQuiz = if (quizJson.isNotBlank()) LearnAnythingParser.parseQuizQuestions(quizJson) else emptyList()
+            val finalQuiz = when {
+                parsedQuiz.isNotEmpty() -> parsedQuiz
+                !shouldResetPrev -> current.quizQuestions
+                else -> emptyList()
+            }
 
             val updated = current.copy(
                 activeScreen = LearnScreen.BLACKBOARD,
@@ -1472,6 +2358,14 @@ class LearnStore private constructor(context: Context) {
                 practiceQuestion = finalPractice,
                 diagramTitle = finalDiagramTitle,
                 diagramFlow = finalDiagramFlow,
+                mainSketch = finalSketch,
+                deepSteps = finalDeep,
+                activeDeepStepIndex = if (shouldResetPrev || parsedDeep.isNotEmpty()) 0 else current.activeDeepStepIndex,
+                isGeneratingDeep = false,
+                quizQuestions = finalQuiz,
+                quizCurrentIndex = if (shouldResetPrev || parsedQuiz.isNotEmpty()) 0 else current.quizCurrentIndex,
+                quizSelectedAnswers = if (shouldResetPrev || parsedQuiz.isNotEmpty()) emptyMap() else current.quizSelectedAnswers,
+                isGeneratingQuiz = false,
                 diagramImagePath = if (shouldResetPrev) "" else current.diagramImagePath,
                 diagramImageUrl = if (shouldResetPrev) "" else current.diagramImageUrl,
                 diagramCaption = if (shouldResetPrev) "" else current.diagramCaption,
