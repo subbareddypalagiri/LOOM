@@ -771,4 +771,45 @@ class Phase3UnitTests {
         assertEquals("hey loom" to "open youtube", com.chevi.app.trigger.WakeAndShakeEngine.parseWakePhraseCommand("Hey, Loom! Open YouTube"))
         assertEquals("ok loom" to null, com.chevi.app.trigger.WakeAndShakeEngine.parseWakePhraseCommand("OK,   Loom!"))
     }
+
+    @Test
+    fun everydayFeatures_voiceModePresetFillerCoachAndCatchUpWorkCleanly() {
+        // 1. Atomic 3-way Voice Mode Presets eliminate conflicting flags
+        val base = com.chevi.app.data.CheviSettings(provider = com.chevi.app.data.LlmProvider.GEMINI_DIRECT)
+        val quick = base.withVoiceModePreset(com.chevi.app.data.VoiceModePreset.QUICK)
+        val chat = base.withVoiceModePreset(com.chevi.app.data.VoiceModePreset.CHAT)
+        val live = base.withVoiceModePreset(com.chevi.app.data.VoiceModePreset.LIVE_CALL)
+        assertEquals(com.chevi.app.data.VoiceModePreset.QUICK, quick.voiceModePreset)
+        assertTrue(quick.quickOneShotDefault && !quick.useRealtimeCallMode)
+        assertEquals(com.chevi.app.data.VoiceModePreset.CHAT, chat.voiceModePreset)
+        assertTrue(!chat.quickOneShotDefault && chat.liveConversationMode && !chat.useRealtimeCallMode)
+        assertEquals(com.chevi.app.data.VoiceModePreset.LIVE_CALL, live.voiceModePreset)
+        assertTrue(!live.quickOneShotDefault && live.useRealtimeCallMode)
+
+        // 2. Spoken English Filler-Word Analyzer
+        val crisp = com.chevi.app.ui.SpeakingCoachAnalyzer.analyze(
+            "I built a payment retry queue in Kotlin that cut failed checkouts significantly across mobile users during peak traffic hours.",
+        )
+        assertEquals(0, crisp.fillerCount)
+        assertTrue(crisp.clarityScore >= 90)
+
+        val shaky = com.chevi.app.ui.SpeakingCoachAnalyzer.analyze(
+            "Um like I actually basically you know worked on um an app and uh it was like fine.",
+        )
+        assertTrue(shaky.fillerCount >= 5)
+        assertTrue(shaky.clarityScore < crisp.clarityScore)
+
+        // 3. Catch-Up Briefing Builder
+        val emptyMsg = com.chevi.app.ui.CatchUpSummaryBuilder.buildSpokenCatchUp(emptyList(), emptyList())
+        assertTrue(emptyMsg.contains("all caught up", ignoreCase = true))
+        val msg = com.chevi.app.ui.CatchUpSummaryBuilder.buildSpokenCatchUp(
+            notifications = listOf(
+                com.chevi.app.phone.CapturedNotification("k1", "com.whatsapp", "WhatsApp", "Ramesh", "Meeting at 5 PM", 1000L),
+            ),
+            openTaskTitles = listOf("Pay rent"),
+        )
+        assertTrue(msg.contains("Ramesh"))
+        assertTrue(msg.contains("Meeting at 5 PM"))
+        assertTrue(msg.contains("Pay rent"))
+    }
 }

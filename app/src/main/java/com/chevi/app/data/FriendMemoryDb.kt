@@ -231,6 +231,11 @@ class FriendMemoryDb private constructor(context: Context) :
         }
 
     @Synchronized
+    fun deleteFactById(id: Long) {
+        writableDatabase.delete("friend_facts", "id = ?", arrayOf(id.toString()))
+    }
+
+    @Synchronized
     fun clearAllMemories() {
         writableDatabase.delete("friend_facts", null, null)
         writableDatabase.delete("journal_entries", null, null)

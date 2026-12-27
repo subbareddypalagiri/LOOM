@@ -11,7 +11,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
@@ -22,6 +24,7 @@ import androidx.core.content.ContextCompat
 import com.chevi.app.R
 import com.chevi.app.audio.AudioRouter
 import com.chevi.app.audio.LiveAudioEngine
+import com.chevi.app.audio.LoomEarcon
 import com.chevi.app.brain.AgentBrain
 import com.chevi.app.brain.BrainTurnOutcome
 import com.chevi.app.brain.GeminiLiveClient
@@ -103,6 +106,7 @@ data class ServiceUiState(
     val activeLanguage: CheviLanguage = CheviLanguage.ENGLISH,
     val lastError: String = "",
     val pendingQuestion: String? = null,
+    val recentActions: List<String> = emptyList(),
 )
 
 /**
@@ -143,6 +147,7 @@ class BudsService : Service() {
     private val liveToolMutex = Mutex()
     private var pendingConfirmation: PendingConfirmation? = null
     private var audioDeviceCb: AudioDeviceCallback? = null
+    private var liveFocusRequest: AudioFocusRequest? = null
     private var audioModeListener: Any? = null
     private var wasBudsConnected = false
     private var greetedThisConnection = false
@@ -214,12 +219,20 @@ class BudsService : Service() {
                 if (lastBudsDisconnectedAtMs > 0L && (nowMs - lastBudsDisconnectedAtMs) >= 6000L) {
                     greetedThisConnection = false
                 }
+                applySuperpowerSettings()
                 audioRouter.refreshBluetoothProfileName {
                     greetUserOnBudsConnect()
                 }
             } else if (!nowConnected && wasBudsConnected) {
                 wasBudsConnected = false
                 lastBudsDisconnectedAtMs = nowMs
+                // Earbuds disconnect safety: immediately pause audio lecture & end Live Call so private replies don't blast on speaker.
+                runCatching { com.chevi.app.learn.LearnAudioPlayer.get(this@BudsService).stop("Paused — earbuds disconnected") }
+                if (_uiState.value.liveCallActive) {
+                    recordAction("Auto-paused Live Call (earbuds disconnected)")
+                    stopLiveCall(error = "Paused — earbuds disconnected")
+                }
+                applySuperpowerSettings()
             }
         }
         registerAudioModeObserver()
@@ -277,6 +290,7 @@ class BudsService : Service() {
             ACTION_TOGGLE_MUTE -> {
                 val nextMuted = !_uiState.value.liveCallMuted
                 liveAudioEngine.setMuted(nextMuted)
+                LoomEarcon.play(LoomEarcon.Cue.MUTED, settingsStore.current().earconEnabled)
                 updateState { it.copy(liveCallMuted = nextMuted) }
                 refreshNotification()
             }
@@ -554,6 +568,7 @@ class BudsService : Service() {
                 if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@launch
             }
             liveAudioEngine.setMuted(false)
+            requestLiveCallAudioFocus()
             liveAudioEngine.startPlayback(useVoiceCommAttributes = btRouted)
 
             val callStartedMs = System.currentTimeMillis()
@@ -575,6 +590,8 @@ class BudsService : Service() {
                     when (ev) {
                         is LiveServerEvent.SetupComplete -> {
                             CheviLogger.i("BudsService", "Gemini Live call connected ($liveModel, voice=${settings.liveVoiceName})")
+                            LoomEarcon.play(LoomEarcon.Cue.LIVE_CONNECT, settings.earconEnabled)
+                            recordAction("Started Live Call (${settings.liveVoiceName})")
                             updateState { it.copy(partialUserText = "Live Call Active — Speak anytime") }
                             refreshNotification()
                             val greetPrompt = if (!initialPrompt.isNullOrBlank()) {
@@ -700,6 +717,7 @@ class BudsService : Service() {
                                         withContext(Dispatchers.IO) {
                                             toolRegistry.execute(this@BudsService, ev.name, ev.args)
                                         }.also { res ->
+                                            recordAction("Tool: ${ev.name.replace('_', ' ')}")
                                             lastLiveToolKey = callKey
                                             lastLiveToolAtMs = System.currentTimeMillis()
                                             lastLiveToolResult = res
@@ -734,6 +752,7 @@ class BudsService : Service() {
         com.chevi.app.learn.LearnStore.get(this).finalizeLiveTranscript(interrupted = true)
         geminiLiveClient.close()
         liveAudioEngine.stopAll()
+        abandonLiveCallAudioFocus()
         audioRouter.endVoiceInputAndRestoreMedia()
         updateState {
             it.copy(
@@ -802,17 +821,59 @@ class BudsService : Service() {
         }
     }
 
+    private fun requestLiveCallAudioFocus() {
+        runCatching {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                liveFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_VOICE_CALL, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        }
+    }
+
+    private fun abandonLiveCallAudioFocus() {
+        runCatching {
+            val am = getSystemService(AudioManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                liveFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                liveFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        }
+    }
+
+    private fun recordAction(summary: String) {
+        val clean = summary.trim()
+        if (clean.isEmpty()) return
+        val time = java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(java.util.Date())
+        updateState { s -> s.copy(recentActions = (listOf("$time · $clean") + s.recentActions).take(15)) }
+    }
+
     private fun applySuperpowerSettings() {
         val s = settingsStore.current()
         val callBusy = isBusyWithExternalCall()
         val shielded = s.privacyShieldEnabled
+        val sleepForBattery = s.autoSleepWithoutBuds && ::audioRouter.isInitialized && !audioRouter.isEarbudsConnected()
         if (::floatingHud.isInitialized) {
             if (!shielded && s.floatingHudEnabled) floatingHud.show() else floatingHud.hide()
         }
         if (::wakeAndShake.isInitialized) {
-            wakeAndShake.setShakeEnabled(!shielded && !callBusy && s.shakeToTalkEnabled)
-            val busy = callBusy || _uiState.value.phase != VoicePhase.IDLE
-            wakeAndShake.setWakePhraseEnabled(!shielded && s.wakePhraseEnabled, currentlyBusy = busy)
+            wakeAndShake.setShakeEnabled(!shielded && !callBusy && !sleepForBattery && s.shakeToTalkEnabled)
+            val busy = callBusy || sleepForBattery || _uiState.value.phase != VoicePhase.IDLE
+            wakeAndShake.setWakePhraseEnabled(!shielded && !sleepForBattery && s.wakePhraseEnabled, currentlyBusy = busy)
         }
     }
 
@@ -835,6 +896,7 @@ class BudsService : Service() {
             refreshNotification()
 
             val settings = settingsStore.current()
+            LoomEarcon.play(LoomEarcon.Cue.LISTEN_START, settings.earconEnabled)
             val canUseDirectVad = settings.useDirectMicVad &&
                 (settings.provider == LlmProvider.GEMINI_DIRECT || settings.provider == LlmProvider.GROQ_DIRECT)
 

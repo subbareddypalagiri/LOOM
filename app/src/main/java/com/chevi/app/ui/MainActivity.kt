@@ -387,9 +387,19 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onToggleMute = { BudsService.toggleLiveMute(ctx) },
                         onQuickPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
                         onClearChat = { BudsService.clearChat(ctx) },
-                        onToggleLiveMode = { enabled -> settingsStore.update { it.copy(liveConversationMode = enabled) } },
+                        onSelectVoicePreset = { preset -> settingsStore.update { it.withVoiceModePreset(preset) } },
                         onToggleFastMode = { enabled -> settingsStore.update { it.copy(fastMode = enabled) } },
                         onToggleBtMic = { enabled -> settingsStore.update { it.copy(preferBluetoothMic = enabled) } },
+                        onToggleAutoSleep = { enabled ->
+                            settingsStore.update { it.copy(autoSleepWithoutBuds = enabled) }
+                            BudsService.refreshSuperpowers(ctx)
+                        },
+                        onReadInEarbuds = { text ->
+                            runWithVoicePermissions {
+                                BudsService.startService(ctx)
+                                BudsService.announceInEarbuds(ctx, text)
+                            }
+                        },
                         onOpenSettings = { selectedTab = 2 },
                     )
 
@@ -482,14 +492,20 @@ private fun HomeTab(
     onToggleMute: () -> Unit,
     onQuickPrompt: (String) -> Unit,
     onClearChat: () -> Unit,
-    onToggleLiveMode: (Boolean) -> Unit,
+    onSelectVoicePreset: (com.chevi.app.data.VoiceModePreset) -> Unit,
     onToggleFastMode: (Boolean) -> Unit,
     onToggleBtMic: (Boolean) -> Unit,
+    onToggleAutoSleep: (Boolean) -> Unit,
+    onReadInEarbuds: (String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val memDb = remember { FriendMemoryDb.get(ctx) }
     val activeProfile = memDb.getContextProfile().replaceFirstChar { it.uppercase() }
+    var showCatchUpSheet by remember { mutableStateOf(false) }
+    var showSpeakingSheet by remember { mutableStateOf(false) }
+    var showSnapSheet by remember { mutableStateOf(false) }
+    var showMemorySheet by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -702,6 +718,32 @@ private fun HomeTab(
             }
         }
 
+        // Everyday Life Toolkit (Catch-Up, Speaking Coach, Snap & Explain, Memory Vault)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            listOf(
+                Triple("Catch-Up", "Unread & reply", LoomPalette.Aqua) to { showCatchUpSheet = true },
+                Triple("Speak Coach", "3-min fluency", LoomPalette.Emerald) to { showSpeakingSheet = true },
+                Triple("Snap & Read", "Plain summary", LoomPalette.GoldBright) to { showSnapSheet = true },
+                Triple("Vault", "Notes & log", Color(0xFFC084FC)) to { showMemorySheet = true },
+            ).forEach { (meta, onTap) ->
+                val (label, sub, clr) = meta
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = LoomPalette.CardMatte,
+                    border = BorderStroke(1.dp, clr.copy(alpha = 0.28f)),
+                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onTap() },
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = clr, maxLines = 1)
+                        Text(sub, fontSize = 9.sp, color = LoomPalette.TextSecondary, maxLines = 1)
+                    }
+                }
+            }
+        }
+
         // Scrollable Quick Studio Prompts
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -738,13 +780,56 @@ private fun HomeTab(
             }
         }
 
-        // Unified Quick Controls Card
-        LoomGlassCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
+        // Unified 3-Way Voice Mode Selector + Quick Controls Card
+        LoomGlassCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
+            Text(
+                text = "VOICE MODE",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+                color = LoomPalette.GoldMuted,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .padding(4.dp),
+            ) {
+                val activePreset = settings.voiceModePreset
+                com.chevi.app.data.VoiceModePreset.entries.forEach { preset ->
+                    val sel = preset == activePreset
+                    Surface(
+                        shape = CircleShape,
+                        color = if (sel) LoomPalette.GoldBright else Color.Transparent,
+                        modifier = Modifier.weight(1f).clickable { onSelectVoicePreset(preset) },
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = preset.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sel) LoomPalette.AbyssalBg else LoomPalette.TextPrimary,
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                fontSize = 9.sp,
+                                color = if (sel) LoomPalette.AbyssalBg.copy(alpha = 0.78f) else LoomPalette.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(color = LoomPalette.Hairline)
             LoomToggleRow(
-                title = "Live Conversation Mode",
-                subtitle = "Keep listening after each turn (say 'bye' or 'chalu' to end).",
-                checked = settings.liveConversationMode,
-                onCheckedChange = onToggleLiveMode,
+                title = "Auto-Sleep Without Earbuds",
+                subtitle = "Pause wake sensors & auto-stop voice when buds disconnect (saves battery).",
+                checked = settings.autoSleepWithoutBuds,
+                onCheckedChange = onToggleAutoSleep,
             )
             HorizontalDivider(color = LoomPalette.Hairline)
             LoomToggleRow(
@@ -828,6 +913,36 @@ private fun HomeTab(
                 }
             }
         }
+    }
+
+    if (showCatchUpSheet) {
+        CatchUpSheet(
+            onDismiss = { showCatchUpSheet = false },
+            onReadInEarbuds = { text ->
+                showCatchUpSheet = false
+                onReadInEarbuds(text)
+            },
+        )
+    }
+    if (showSpeakingSheet) {
+        SpeakingCoachSheet(
+            preferredLanguage = settings.preferredSpeechLang,
+            onDismiss = { showSpeakingSheet = false },
+            onReadAloud = { text -> onReadInEarbuds(text) },
+        )
+    }
+    if (showSnapSheet) {
+        SnapExplainSheet(
+            preferredLanguage = settings.preferredSpeechLang,
+            onDismiss = { showSnapSheet = false },
+            onReadInEarbuds = { text -> onReadInEarbuds(text) },
+        )
+    }
+    if (showMemorySheet) {
+        MemoryVaultSheet(
+            recentActions = state.recentActions,
+            onDismiss = { showMemorySheet = false },
+        )
     }
 }
 

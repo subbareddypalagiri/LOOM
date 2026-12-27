@@ -17,6 +17,12 @@ enum class LlmProvider {
     ANTHROPIC_DIRECT,
 }
 
+enum class VoiceModePreset(val label: String, val subtitle: String) {
+    QUICK("Quick", "1 answer"),
+    CHAT("Chat", "Follow-ups"),
+    LIVE_CALL("Live Call", "Non-stop"),
+}
+
 data class CheviSettings(
     val userName: String = "",
     val provider: LlmProvider = LlmProvider.PROXY,
@@ -41,9 +47,36 @@ data class CheviSettings(
     val quickOneShotDefault: Boolean = true,
     val strictActionGuard: Boolean = true,
     val privacyShieldEnabled: Boolean = false,
+    val autoSleepWithoutBuds: Boolean = true,
+    val earconEnabled: Boolean = true,
 ) {
     val useDebugDirectApi: Boolean
         get() = provider != LlmProvider.PROXY
+
+    val voiceModePreset: VoiceModePreset
+        get() = when {
+            quickOneShotDefault -> VoiceModePreset.QUICK
+            useRealtimeCallMode && provider == LlmProvider.GEMINI_DIRECT -> VoiceModePreset.LIVE_CALL
+            else -> VoiceModePreset.CHAT
+        }
+
+    fun withVoiceModePreset(preset: VoiceModePreset): CheviSettings = when (preset) {
+        VoiceModePreset.QUICK -> copy(
+            quickOneShotDefault = true,
+            liveConversationMode = false,
+            useRealtimeCallMode = false,
+        )
+        VoiceModePreset.CHAT -> copy(
+            quickOneShotDefault = false,
+            liveConversationMode = true,
+            useRealtimeCallMode = false,
+        )
+        VoiceModePreset.LIVE_CALL -> copy(
+            quickOneShotDefault = false,
+            liveConversationMode = true,
+            useRealtimeCallMode = true,
+        )
+    }
 }
 
 /**
@@ -89,6 +122,8 @@ class SettingsStore private constructor(context: Context) {
             .putBoolean(KEY_QUICK_ONESHOT, next.quickOneShotDefault)
             .putBoolean(KEY_STRICT_GUARD, next.strictActionGuard)
             .putBoolean(KEY_PRIVACY_SHIELD, next.privacyShieldEnabled)
+            .putBoolean(KEY_AUTO_SLEEP_NO_BUDS, next.autoSleepWithoutBuds)
+            .putBoolean(KEY_EARCON_ENABLED, next.earconEnabled)
             .apply()
         securePrefs.edit().putString(KEY_DEBUG_API_KEY, next.debugApiKey.replace(Regex("\\s+"), "")).apply()
         _settings.value = next
@@ -136,6 +171,8 @@ class SettingsStore private constructor(context: Context) {
             quickOneShotDefault = prefs.getBoolean(KEY_QUICK_ONESHOT, true),
             strictActionGuard = prefs.getBoolean(KEY_STRICT_GUARD, true),
             privacyShieldEnabled = prefs.getBoolean(KEY_PRIVACY_SHIELD, false),
+            autoSleepWithoutBuds = prefs.getBoolean(KEY_AUTO_SLEEP_NO_BUDS, true),
+            earconEnabled = prefs.getBoolean(KEY_EARCON_ENABLED, true),
         )
     }
 
@@ -207,6 +244,8 @@ class SettingsStore private constructor(context: Context) {
         private const val KEY_QUICK_ONESHOT = "quick_oneshot_default"
         private const val KEY_STRICT_GUARD = "strict_action_guard"
         private const val KEY_PRIVACY_SHIELD = "privacy_shield"
+        private const val KEY_AUTO_SLEEP_NO_BUDS = "auto_sleep_no_buds"
+        private const val KEY_EARCON_ENABLED = "earcon_enabled"
 
         @Volatile
         private var instance: SettingsStore? = null
