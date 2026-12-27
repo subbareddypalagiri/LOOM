@@ -49,6 +49,7 @@ data class PracticeAndInterviewState(
     val showSolution: Boolean = false,
     val isGradingChallenge: Boolean = false,
     val challengeEval: PracticeEvaluation? = null,
+    val challengeError: String = "",
     val interviewActive: Boolean = false,
     val interviewRole: String = "Java Backend & Core CS",
     val interviewTurns: List<InterviewTurn> = emptyList(),
@@ -179,7 +180,7 @@ class LearnCoachEngine private constructor(context: Context) {
     fun gradeChallengeAnswer(userAnswer: String, language: String) {
         val ch = _state.value.activeChallenge ?: return
         if (userAnswer.isBlank()) return
-        _state.value = _state.value.copy(isGradingChallenge = true)
+        _state.value = _state.value.copy(isGradingChallenge = true, challengeError = "", challengeEval = null)
         scope.launch {
             val prompt = buildString {
                 append("Grade the student's answer fairly in $language.\n")
@@ -187,17 +188,22 @@ class LearnCoachEngine private constructor(context: Context) {
                 append("Student answer: $userAnswer\n")
                 append("Return ONLY valid JSON: {\"passed\":true/false,\"score\":0-10,\"feedback\":\"concise 2-3 sentence expert feedback\"}")
             }
+            var errorMsg: String? = null
             val parsed = runCatching {
                 val raw = callLlm("You are a fair technical lab evaluator. Return ONLY valid JSON.", prompt)
                 PracticeInterviewParsers.parseEvaluationJson(raw)
-            }.getOrNull() ?: PracticeEvaluation(
-                passed = false,
-                scoreOutOf10 = 6,
-                feedback = "Compare your answer against the expected trace: ${ch.expectedOutputOrFix}",
-            )
+                    ?: run {
+                        errorMsg = "Couldn't grade right now — invalid AI response. Tap Retry or reveal solution."
+                        null
+                    }
+            }.onFailure { err ->
+                errorMsg = "Grading failed: ${err.message ?: "check internet / API key in Settings"}"
+            }.getOrNull()
+
             _state.value = _state.value.copy(
                 isGradingChallenge = false,
                 challengeEval = parsed,
+                challengeError = if (parsed == null) errorMsg.orEmpty().ifBlank { "Grading failed — check connection and retry." } else "",
             )
         }
     }

@@ -396,6 +396,10 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         onRunPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
                         onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
                         liveCallActive = serviceState.liveCallActive,
+                        onOpenInterviewStudio = { subjectTitle ->
+                            com.chevi.app.interview.InterviewStore.get(ctx).prepareSubjectInterview(subjectTitle)
+                            selectedTab = 5
+                        },
                         onFullscreenChange = { isLearnFullscreen = it },
                     )
 

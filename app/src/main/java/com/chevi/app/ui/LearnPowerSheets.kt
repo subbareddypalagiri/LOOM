@@ -211,6 +211,7 @@ fun AudioLectureMiniBar(
     onCycleSpeed: () -> Unit,
     onAskDoubt: () -> Unit,
     onStop: () -> Unit,
+    onRetryNeural: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     AnimatedVisibility(visible = audioState.isPlaying, modifier = modifier) {
@@ -292,19 +293,31 @@ fun AudioLectureMiniBar(
                             Icon(Icons.Rounded.SkipNext, contentDescription = "Next sub-chapter", tint = LoomPalette.ChalkText, modifier = Modifier.size(20.dp))
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = LoomPalette.Aqua.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
-                        modifier = Modifier.clickable { onAskDoubt() },
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!audioState.isNeural && audioState.statusText.startsWith("Offline TTS", ignoreCase = true) && onRetryNeural != null) {
+                            Surface(
+                                shape = CircleShape,
+                                color = LoomPalette.Gold.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, LoomPalette.GoldBright.copy(alpha = 0.55f)),
+                                modifier = Modifier.clickable { onRetryNeural() },
+                            ) {
+                                Text("Retry HD", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = LoomPalette.Aqua.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
+                            modifier = Modifier.clickable { onAskDoubt() },
                         ) {
-                            Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(13.dp))
-                            Text("Ask Doubt", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(13.dp))
+                                Text("Ask Doubt", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                            }
                         }
                     }
                 }
@@ -817,6 +830,27 @@ fun PracticeLabSheet(
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (st.isGradingChallenge) "Checking..." else "Check My Answer", fontWeight = FontWeight.Bold) }
 
+                    if (st.challengeError.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(LoomPalette.Coral.copy(alpha = 0.12f))
+                                .border(1.dp, LoomPalette.Coral.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                        ) {
+                            Text(st.challengeError, fontSize = 12.sp, color = LoomPalette.Coral, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = { coach.gradeChallengeAnswer(answerDraft, language) },
+                                border = BorderStroke(1.dp, LoomPalette.Coral),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("Retry", fontSize = 11.sp, color = LoomPalette.Coral, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+
                     st.challengeEval?.let { ev ->
                         Column(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background((if (ev.passed) LoomPalette.Emerald else LoomPalette.Coral).copy(alpha = 0.12f)).padding(11.dp),
@@ -985,14 +1019,14 @@ fun PhotoToCourseSheet(
         if (bmp != null) {
             loading = true
             scope.launch {
-                val res = LearnPhotoToCourse.extractFromBitmap(ctx, bmp, hint)
+                val (res, err) = LearnPhotoToCourse.extractFromBitmapWithReason(ctx, bmp, hint)
                 loading = false
                 if (res != null) {
                     onCourseCreated(res.subjectTitle, res.chaptersRaw)
                     Toast.makeText(ctx, "Built ${res.chapterCount}-chapter course: ${res.subjectTitle}", Toast.LENGTH_SHORT).show()
                     onDismiss()
                 } else {
-                    Toast.makeText(ctx, "Could not read syllabus photo — check API key or try clearer light.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, err ?: "Could not read syllabus photo.", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1005,14 +1039,16 @@ fun PhotoToCourseSheet(
                 val bmp = runCatching {
                     ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                 }.getOrNull()
-                val res = bmp?.let { LearnPhotoToCourse.extractFromBitmap(ctx, it, hint) }
+                val pair = bmp?.let { LearnPhotoToCourse.extractFromBitmapWithReason(ctx, it, hint) }
+                    ?: (null to "Couldn't decode that image file.")
                 loading = false
-                if (res != null) {
+                if (pair.first != null) {
+                    val res = pair.first!!
                     onCourseCreated(res.subjectTitle, res.chaptersRaw)
                     Toast.makeText(ctx, "Built ${res.chapterCount}-chapter course: ${res.subjectTitle}", Toast.LENGTH_SHORT).show()
                     onDismiss()
                 } else {
-                    Toast.makeText(ctx, "Could not extract chapters from that image.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, pair.second ?: "Could not extract chapters from that image.", Toast.LENGTH_LONG).show()
                 }
             }
         }

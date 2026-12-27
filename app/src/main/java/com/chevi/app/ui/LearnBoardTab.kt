@@ -176,6 +176,7 @@ fun LearnBoardTab(
     onRunPrompt: (String) -> Unit,
     onStartLiveCall: () -> Unit,
     liveCallActive: Boolean,
+    onOpenInterviewStudio: ((String) -> Unit)? = null,
     onFullscreenChange: (Boolean) -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -232,6 +233,18 @@ fun LearnBoardTab(
                 learnStore.markLessonTurnActive()
                 onRunPrompt("I paused the audio lecture at '${audioState.subModuleTitle}' in '${audioState.courseTitle}'. Explain this concept simply and wait for my doubt in ${state.preferredLanguage}.")
             },
+            onRetryNeural = {
+                audioPlayer.startChapterLecture(
+                    courseTitle = state.courseTitle.ifBlank { audioState.courseTitle },
+                    chapterNumber = audioState.chapterNumber,
+                    chapterTitle = audioState.chapterTitle,
+                    subModules = state.deepLearn.subModules,
+                    startSubIndex = audioState.subModuleIndex,
+                    language = state.preferredLanguage,
+                    detailProvider = { idx -> learnStore.state.value.deepLearn.detailsByIndex[idx] },
+                    onSubChanged = { idx -> learnStore.selectDeepLearnSubModule(idx) },
+                )
+            },
             onStop = { audioPlayer.stop() },
         )
 
@@ -274,7 +287,13 @@ fun LearnBoardTab(
                         showPracticeLab = true
                         coachEngine.generateChallenge(state.courseTitle.ifBlank { "Java" }, activeChTitle, state.preferredLanguage)
                     },
-                    onOpenMockInterview = { showMockInterview = true },
+                    onOpenMockInterview = {
+                        if (onOpenInterviewStudio != null) {
+                            onOpenInterviewStudio(state.courseTitle.ifBlank { "Java Programming" })
+                        } else {
+                            showMockInterview = true
+                        }
+                    },
                     onOpenStudyPlan = { showStudyPlan = true },
                     onOpenPhotoToCourse = { showPhotoToCourse = true },
                     onExportPdf = { exportPdfNow(revState.activeCheatSheet) },
@@ -390,17 +409,23 @@ fun LearnBoardTab(
                     },
                     onOpenQuiz = { learnStore.openQuizPanel() },
                     onPlayAudioLecture = { startIdx ->
-                        audioPlayer.startChapterLecture(
-                            courseTitle = state.courseTitle.ifBlank { state.deepLearn.chapterTitle },
-                            chapterNumber = state.deepLearn.chapterNumber,
-                            chapterTitle = state.deepLearn.chapterTitle,
-                            subModules = state.deepLearn.subModules,
-                            startSubIndex = startIdx,
-                            language = state.preferredLanguage,
-                            detailProvider = { idx -> learnStore.state.value.deepLearn.detailsByIndex[idx] },
-                            onSubChanged = { idx -> learnStore.selectDeepLearnSubModule(idx) },
-                        )
+                        if (liveCallActive) {
+                            Toast.makeText(ctx, "End your Live Call first so two voices don't overlap.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            audioPlayer.startChapterLecture(
+                                courseTitle = state.courseTitle.ifBlank { state.deepLearn.chapterTitle },
+                                chapterNumber = state.deepLearn.chapterNumber,
+                                chapterTitle = state.deepLearn.chapterTitle,
+                                subModules = state.deepLearn.subModules,
+                                startSubIndex = startIdx,
+                                language = state.preferredLanguage,
+                                detailProvider = { idx -> learnStore.state.value.deepLearn.detailsByIndex[idx] },
+                                onSubChanged = { idx -> learnStore.selectDeepLearnSubModule(idx) },
+                            )
+                        }
                     },
+                    onToggleAudioPause = { audioPlayer.togglePauseResume() },
+                    audioState = audioState,
                     onExportPdf = { exportPdfNow(revState.activeCheatSheet) },
                 )
             }

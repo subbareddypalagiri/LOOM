@@ -33,6 +33,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -142,6 +143,16 @@ data class InterviewRecord(
     val overallScore: Double,
     val verdict: String,
     val weakTopics: List<String>,
+    val techDepth: Int = 0,
+    val problemSolving: Int = 0,
+    val cvDefense: Int = 0,
+    val communication: Int = 0,
+    val companyFit: Int = 0,
+    val summaryFeedback: String = "",
+    val cvImprovements: List<String> = emptyList(),
+    val nextSteps: List<String> = emptyList(),
+    val exchanges: List<InterviewExchange> = emptyList(),
+    val language: String = "English",
 )
 
 data class InterviewUiState(
@@ -152,6 +163,7 @@ data class InterviewUiState(
     val mode: InterviewMode = InterviewMode.REAL_MOCK,
     val difficulty: InterviewDifficulty = InterviewDifficulty.INTERMEDIATE,
     val totalRounds: Int = 6,
+    val preferredLanguage: String = "English",
     val cvProfile: CvProfile = CvProfile(),
     val cvGapReport: CvGapReport? = null,
     val isParsingCv: Boolean = false,
@@ -162,6 +174,8 @@ data class InterviewUiState(
     val scorecard: InterviewScorecard? = null,
     val history: List<InterviewRecord> = emptyList(),
     val activeError: String = "",
+    val canRetryGrading: Boolean = false,
+    val viewingHistoryRecord: InterviewRecord? = null,
 )
 
 // ---------------------------------------------------------------------------
@@ -685,6 +699,54 @@ object InterviewParsers {
         return null
     }
 
+    fun countPrimaryRounds(exchanges: List<InterviewExchange>): Int =
+        exchanges.count { !it.isFollowUp }
+
+    fun buildScorecardExportText(
+        title: String,
+        modeLabel: String,
+        difficultyLabel: String,
+        card: InterviewScorecard,
+        exchanges: List<InterviewExchange>,
+    ): String = buildString {
+        appendLine("LOOM INTERVIEW STUDIO — FINAL SCORECARD")
+        appendLine("Target: $title | Mode: $modeLabel | Bar: $difficultyLabel")
+        appendLine("Verdict: ${card.verdict} (${String.format(Locale.US, "%.1f", card.overallScore)}/10)")
+        appendLine()
+        appendLine("5-AXIS RUBRIC SCORES:")
+        appendLine("- Technical Depth: ${card.techDepth}%")
+        appendLine("- Problem Solving: ${card.problemSolving}%")
+        appendLine("- CV / Project Defense: ${card.cvDefense}%")
+        appendLine("- Communication: ${card.communication}%")
+        appendLine("- Company / Role Fit: ${card.companyFit}%")
+        if (card.summaryFeedback.isNotBlank()) {
+            appendLine("\nHIRING COMMITTEE SUMMARY:")
+            appendLine(card.summaryFeedback)
+        }
+        if (card.weakTopics.isNotEmpty()) {
+            appendLine("\nWEAK TOPICS TO DRILL:")
+            card.weakTopics.forEach { appendLine("- ${it.topic}: ${it.reason}") }
+        }
+        if (card.cvImprovements.isNotEmpty()) {
+            appendLine("\nCV IMPROVEMENTS:")
+            card.cvImprovements.forEach { appendLine("- $it") }
+        }
+        if (card.nextSteps.isNotEmpty()) {
+            appendLine("\nNEXT PREP STEPS:")
+            card.nextSteps.forEachIndexed { idx, s -> appendLine("${idx + 1}. $s") }
+        }
+        if (exchanges.isNotEmpty()) {
+            appendLine("\nTRANSCRIPT:")
+            exchanges.forEachIndexed { idx, ex ->
+                appendLine("\nQ${idx + 1} [${ex.roundLabel} · ${ex.topicTag}]: ${ex.question}")
+                if (ex.userAnswer.isNotBlank()) appendLine("Answer: ${ex.userAnswer}")
+                if (ex.codeAnswer.isNotBlank()) appendLine("Code:\n${ex.codeAnswer}")
+                if (ex.scoreOutOf10 != null) appendLine("Score: ${ex.scoreOutOf10}/10 — ${ex.nailed}")
+                if (ex.missing.isNotBlank()) appendLine("Missing: ${ex.missing}")
+            }
+        }
+    }
+
     private fun buildFallbackSummary(
         exchanges: List<InterviewExchange>,
         overall: Double,
@@ -736,7 +798,7 @@ object InterviewParsers {
 object CvExtractor {
     private const val TAG = "CvExtractor"
     private const val MAX_RENDER_SIDE = 1280
-    private const val MAX_PDF_PAGES = 2
+    private const val MAX_PDF_PAGES = 4
 
     private const val CV_VISION_PROMPT = """
 Extract EVERY visible word from this resume/CV completely and accurately, then structure it into JSON.
@@ -1012,8 +1074,12 @@ class InterviewStore private constructor(context: Context) {
         val cv = loadCvProfile()
         val companyId = "amazon"
         val gap = if (cv.isPresent) InterviewParsers.analyzeCvGap(cv, CompanyRubricsCatalog.byId(companyId)) else null
+        val savedRounds = prefs.getInt(KEY_TOTAL_ROUNDS, 6).coerceIn(3, 12)
+        val savedLang = prefs.getString(KEY_LANG, "English").orEmpty().ifBlank { "English" }
         return InterviewUiState(
             selectedCompanyId = companyId,
+            totalRounds = savedRounds,
+            preferredLanguage = savedLang,
             cvProfile = cv,
             cvGapReport = gap,
             history = readHistoryFromPrefs(),
@@ -1023,7 +1089,7 @@ class InterviewStore private constructor(context: Context) {
     // --- Navigation & configuration ---
 
     fun setScreen(screen: InterviewScreen) {
-        _state.update { it.copy(screen = screen, activeError = "") }
+        _state.update { it.copy(screen = screen, activeError = "", canRetryGrading = false) }
     }
 
     fun setKind(kind: InterviewKind) {
@@ -1035,6 +1101,19 @@ class InterviewStore private constructor(context: Context) {
         _state.update { cur ->
             val gap = if (cur.cvProfile.isPresent) InterviewParsers.analyzeCvGap(cur.cvProfile, blueprint) else null
             cur.copy(selectedCompanyId = blueprint.id, cvGapReport = gap, activeError = "")
+        }
+    }
+
+    fun prepareSubjectInterview(subjectTitle: String) {
+        val clean = subjectTitle.trim()
+        _state.update { cur ->
+            val matched = if (clean.isNotBlank()) setOf(clean) else cur.selectedSubjects
+            cur.copy(
+                screen = InterviewScreen.HUB,
+                kind = InterviewKind.SUBJECT_DEEP,
+                selectedSubjects = matched,
+                activeError = "",
+            )
         }
     }
 
@@ -1061,7 +1140,58 @@ class InterviewStore private constructor(context: Context) {
     }
 
     fun setTotalRounds(rounds: Int) {
-        _state.update { it.copy(totalRounds = rounds.coerceIn(3, 12)) }
+        val clamped = rounds.coerceIn(3, 12)
+        prefs.edit().putInt(KEY_TOTAL_ROUNDS, clamped).apply()
+        _state.update { it.copy(totalRounds = clamped) }
+    }
+
+    fun setPreferredLanguage(language: String) {
+        val normalized = language.trim().ifBlank { "English" }
+        prefs.edit().putString(KEY_LANG, normalized).apply()
+        _state.update { it.copy(preferredLanguage = normalized) }
+    }
+
+    fun viewHistoryRecord(record: InterviewRecord?) {
+        _state.update { it.copy(viewingHistoryRecord = record) }
+    }
+
+    fun deleteHistoryRecord(id: Long) {
+        val next = _state.value.history.filterNot { it.id == id }
+        saveHistory(next)
+        _state.update { cur ->
+            cur.copy(
+                history = next,
+                viewingHistoryRecord = cur.viewingHistoryRecord?.takeUnless { it.id == id },
+            )
+        }
+    }
+
+    fun clearHistory() {
+        prefs.edit().remove(KEY_HISTORY).apply()
+        _state.update { it.copy(history = emptyList(), viewingHistoryRecord = null) }
+    }
+
+    fun buildLiveCallContextPrompt(): String {
+        val snap = _state.value
+        val company = if (snap.kind == InterviewKind.COMPANY_CV) {
+            CompanyRubricsCatalog.byId(snap.selectedCompanyId)
+        } else null
+        val curQ = snap.exchanges.lastOrNull()
+        return buildString {
+            append("You are conducting a real ${snap.difficulty.label} ${snap.mode.label} interview")
+            if (company != null) append(" for ${company.name} (${company.hiringBar})")
+            else append(" on ${snap.selectedSubjects.joinToString(", ")}")
+            append(". Conduct it in ${snap.preferredLanguage} (keep technical/code terms crisp English). ")
+            if (snap.cvProfile.isPresent && snap.kind == InterviewKind.COMPANY_CV) {
+                append("Candidate projects: ${snap.cvProfile.projects.joinToString(", ") { it.name }}. ")
+            }
+            if (curQ != null) {
+                append("Current active question [${curQ.roundLabel} · ${curQ.topicTag}]: \"${curQ.question}\". ")
+                append("Read this question warmly, listen carefully to my spoken answer, then give sharp follow-up grilling or concise feedback — stay in interviewer character.")
+            } else {
+                append("Greet me briefly and ask the first tough applied question.")
+            }
+        }
     }
 
     // --- CV management ---
@@ -1085,7 +1215,7 @@ class InterviewStore private constructor(context: Context) {
                 _state.update {
                     it.copy(
                         isParsingCv = false,
-                        cvError = "Could not extract text from PDF. Ensure it's a readable resume (max 2 pages parsed) or paste CV text directly.",
+                        cvError = "Could not extract text from PDF. Ensure it's a readable resume (max 4 pages parsed) or paste CV text directly.",
                     )
                 }
             }
@@ -1242,7 +1372,7 @@ class InterviewStore private constructor(context: Context) {
                 usedHint = current.usedHint || snap.hintRevealedForCurrent,
             )
         }
-        _state.update { it.copy(exchanges = withUserAnswer, isThinking = true, activeError = "") }
+        _state.update { it.copy(exchanges = withUserAnswer, isThinking = true, activeError = "", canRetryGrading = false) }
 
         scope.launch {
             val system = buildEvaluatorSystemPrompt(snap, company)
@@ -1250,7 +1380,7 @@ class InterviewStore private constructor(context: Context) {
             val (evalRaw, evalErr) = callLlm(system, evalPrompt)
 
             if (evalRaw.isBlank() && evalErr != null) {
-                _state.update { it.copy(isThinking = false, activeError = evalErr) }
+                _state.update { it.copy(isThinking = false, activeError = evalErr, canRetryGrading = true) }
                 return@launch
             }
 
@@ -1335,6 +1465,13 @@ class InterviewStore private constructor(context: Context) {
         }
     }
 
+    fun retryLastAnswerGrading() {
+        val snap = _state.value
+        val last = snap.exchanges.lastOrNull() ?: return
+        if (last.userAnswer.isBlank() && last.codeAnswer.isBlank()) return
+        submitAnswer(last.userAnswer, last.codeAnswer)
+    }
+
     fun finishAndBuildScorecard() {
         val snap = _state.value
         if (snap.isThinking) return
@@ -1382,6 +1519,16 @@ class InterviewStore private constructor(context: Context) {
             overallScore = scorecard.overallScore,
             verdict = scorecard.verdict,
             weakTopics = scorecard.weakTopics.map { it.topic },
+            techDepth = scorecard.techDepth,
+            problemSolving = scorecard.problemSolving,
+            cvDefense = scorecard.cvDefense,
+            communication = scorecard.communication,
+            companyFit = scorecard.companyFit,
+            summaryFeedback = scorecard.summaryFeedback,
+            cvImprovements = scorecard.cvImprovements,
+            nextSteps = scorecard.nextSteps,
+            exchanges = snap.exchanges,
+            language = snap.preferredLanguage,
         )
         val updatedHistory = (listOf(record) + _state.value.history).take(MAX_HISTORY)
         saveHistory(updatedHistory)
@@ -1393,6 +1540,7 @@ class InterviewStore private constructor(context: Context) {
                 scorecard = scorecard,
                 history = updatedHistory,
                 activeError = "",
+                canRetryGrading = false,
             )
         }
     }
@@ -1442,6 +1590,9 @@ class InterviewStore private constructor(context: Context) {
         appendLine("You are a Principal Engineer and former Bar-Raiser conducting a real technical interview.")
         appendLine("Mode: ${snap.mode.label} — ${snap.mode.subtitle}")
         appendLine("Difficulty bar: ${snap.difficulty.label}.")
+        if (!snap.preferredLanguage.equals("English", ignoreCase = true)) {
+            appendLine("Interview language: ${snap.preferredLanguage}. Ask questions and speak naturally in ${snap.preferredLanguage} (keep code keywords, APIs, data structures, and technical terms in crisp English).")
+        }
         when (snap.difficulty) {
             InterviewDifficulty.FRESHER ->
                 appendLine("Calibrate for strong CS fundamentals, code tracing, edge cases, and genuine ownership of student projects — no unreasonable staff-only cloud trivia.")
@@ -1519,6 +1670,9 @@ class InterviewStore private constructor(context: Context) {
     private fun buildEvaluatorSystemPrompt(snap: InterviewUiState, company: CompanyBlueprint?): String = buildString {
         appendLine("You are a calibrated Staff Engineer and Bar-Raiser scoring a candidate's answer strictly.")
         appendLine("Difficulty Bar: ${snap.difficulty.label} | Mode: ${snap.mode.label}.")
+        if (!snap.preferredLanguage.equals("English", ignoreCase = true)) {
+            appendLine("Write nailed/missing/ideal_answer/follow_up_question in ${snap.preferredLanguage} while keeping technical/code terms in crisp English.")
+        }
         if (company != null) {
             appendLine("Company Rubric: ${company.name} — ${company.hiringBar} (${company.cultureFramework}).")
             if (company.redFlags.isNotEmpty()) {
@@ -1567,6 +1721,9 @@ class InterviewStore private constructor(context: Context) {
     private fun buildScorecardSystemPrompt(snap: InterviewUiState, company: CompanyBlueprint?): String = buildString {
         appendLine("You are writing the final hiring committee debrief packet after a technical interview.")
         appendLine("Difficulty Bar: ${snap.difficulty.label} | Mode: ${snap.mode.label}.")
+        if (!snap.preferredLanguage.equals("English", ignoreCase = true)) {
+            appendLine("Write summary_feedback, weak topic reasons, cv_improvements, and next_steps in ${snap.preferredLanguage} (keep technical/code terms in crisp English and verdict in English).")
+        }
         if (company != null) {
             appendLine("Committee Target: ${company.name} — ${company.hiringBar} (${company.cultureFramework}).")
         }
@@ -1735,6 +1892,23 @@ class InterviewStore private constructor(context: Context) {
         runCatching {
             val arr = JSONArray()
             records.take(MAX_HISTORY).forEach { r ->
+                val exArr = JSONArray()
+                r.exchanges.take(20).forEach { ex ->
+                    exArr.put(
+                        JSONObject()
+                            .put("round_number", ex.roundNumber)
+                            .put("round_label", ex.roundLabel)
+                            .put("topic_tag", ex.topicTag)
+                            .put("is_follow_up", ex.isFollowUp)
+                            .put("question", ex.question)
+                            .put("user_answer", ex.userAnswer)
+                            .put("code_answer", ex.codeAnswer)
+                            .put("score", ex.scoreOutOf10 ?: -1)
+                            .put("nailed", ex.nailed)
+                            .put("missing", ex.missing)
+                            .put("ideal_answer", ex.idealAnswer),
+                    )
+                }
                 arr.put(
                     JSONObject()
                         .put("id", r.id)
@@ -1745,7 +1919,17 @@ class InterviewStore private constructor(context: Context) {
                         .put("difficulty", r.difficulty.name)
                         .put("overall_score", r.overallScore)
                         .put("verdict", r.verdict)
-                        .put("weak_topics", JSONArray(r.weakTopics)),
+                        .put("weak_topics", JSONArray(r.weakTopics))
+                        .put("tech_depth", r.techDepth)
+                        .put("problem_solving", r.problemSolving)
+                        .put("cv_defense", r.cvDefense)
+                        .put("communication", r.communication)
+                        .put("company_fit", r.companyFit)
+                        .put("summary_feedback", r.summaryFeedback)
+                        .put("cv_improvements", JSONArray(r.cvImprovements))
+                        .put("next_steps", JSONArray(r.nextSteps))
+                        .put("language", r.language)
+                        .put("exchanges", exArr),
                 )
             }
             prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
@@ -1764,6 +1948,32 @@ class InterviewStore private constructor(context: Context) {
                 val weak = (0 until weakArr.length()).mapNotNull {
                     weakArr.optString(it).trim().takeIf { s -> s.isNotBlank() }
                 }
+                val cvImpArr = o.optJSONArray("cv_improvements") ?: JSONArray()
+                val cvImps = (0 until cvImpArr.length()).mapNotNull {
+                    cvImpArr.optString(it).trim().takeIf { s -> s.isNotBlank() }
+                }
+                val nextArr = o.optJSONArray("next_steps") ?: JSONArray()
+                val nextSteps = (0 until nextArr.length()).mapNotNull {
+                    nextArr.optString(it).trim().takeIf { s -> s.isNotBlank() }
+                }
+                val exArr = o.optJSONArray("exchanges") ?: JSONArray()
+                val exchanges = (0 until exArr.length()).mapNotNull { idx ->
+                    val eo = exArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val sc = eo.optInt("score", -1).takeIf { it in 0..10 }
+                    InterviewExchange(
+                        roundNumber = eo.optInt("round_number", idx + 1),
+                        roundLabel = eo.optString("round_label", "Round ${idx + 1}"),
+                        topicTag = eo.optString("topic_tag", "Technical"),
+                        isFollowUp = eo.optBoolean("is_follow_up", false),
+                        question = eo.optString("question", ""),
+                        userAnswer = eo.optString("user_answer", ""),
+                        codeAnswer = eo.optString("code_answer", ""),
+                        scoreOutOf10 = sc,
+                        nailed = eo.optString("nailed", ""),
+                        missing = eo.optString("missing", ""),
+                        idealAnswer = eo.optString("ideal_answer", ""),
+                    )
+                }
                 InterviewRecord(
                     id = o.optLong("id", System.currentTimeMillis()),
                     timestampMs = o.optLong("timestamp_ms", 0L),
@@ -1774,6 +1984,16 @@ class InterviewStore private constructor(context: Context) {
                     overallScore = o.optDouble("overall_score", 0.0).coerceIn(0.0, 10.0),
                     verdict = o.optString("verdict", "Lean Hire"),
                     weakTopics = weak,
+                    techDepth = o.optInt("tech_depth", 0),
+                    problemSolving = o.optInt("problem_solving", 0),
+                    cvDefense = o.optInt("cv_defense", 0),
+                    communication = o.optInt("communication", 0),
+                    companyFit = o.optInt("company_fit", 0),
+                    summaryFeedback = o.optString("summary_feedback", ""),
+                    cvImprovements = cvImps,
+                    nextSteps = nextSteps,
+                    exchanges = exchanges,
+                    language = o.optString("language", "English").ifBlank { "English" },
                 )
             }.sortedByDescending { it.timestampMs }.take(MAX_HISTORY)
         }.getOrDefault(emptyList())
@@ -1784,6 +2004,8 @@ class InterviewStore private constructor(context: Context) {
         private const val PREFS_NAME = "loom_interview_store"
         private const val KEY_CV_PROFILE = "cv_profile_json"
         private const val KEY_HISTORY = "interview_history_json"
+        private const val KEY_TOTAL_ROUNDS = "interview_total_rounds"
+        private const val KEY_LANG = "interview_language"
         private const val MAX_HISTORY = 30
 
         @Volatile

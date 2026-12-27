@@ -395,7 +395,7 @@ class BudsService : Service() {
                         "hi" in targetLang -> CheviLanguage.HINDI
                         else -> CheviLanguage.ENGLISH
                     }
-                    speechOutput.speakImmediate(phrase, lang) {}
+                    speakNeuralOrFallback(phrase, lang)
                 }
             }
             Intent.ACTION_MEDIA_BUTTON -> {
@@ -570,8 +570,8 @@ class BudsService : Service() {
                 systemPrompt = agentBrain.buildLiveSystemPrompt(settings),
                 tools = toolRegistry.toAnthropicToolsJson(),
             ) { ev ->
-                serviceScope.launch {
-                    if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@launch
+                serviceScope.launch(block = liveEv@{
+                    if (!isGenerationCurrent(myGen, liveSessionGeneration)) return@liveEv
                     when (ev) {
                         is LiveServerEvent.SetupComplete -> {
                             CheviLogger.i("BudsService", "Gemini Live call connected ($liveModel, voice=${settings.liveVoiceName})")
@@ -719,7 +719,7 @@ class BudsService : Service() {
                             stopLiveCall(error = if (ev.isError) ev.reason else null)
                         }
                     }
-                }
+                })
             }
         }
     }
@@ -1327,8 +1327,8 @@ class BudsService : Service() {
                 systemPrompt = "You are Loom's warm, crystal-clear human-sounding voice teacher and narrator. Speak ONLY the provided message naturally, clearly, and warmly in its exact language (keeping technical/code terms in crisp English), without extra greetings, filler, or skipping content.",
                 tools = org.json.JSONArray(),
             ) { ev ->
-                serviceScope.launch {
-                    if (!isGenerationCurrent(speechGen, neuralSpeechGeneration)) return@launch
+                serviceScope.launch(block = neuralEv@{
+                    if (!isGenerationCurrent(speechGen, neuralSpeechGeneration)) return@neuralEv
                     when (ev) {
                         is LiveServerEvent.SetupComplete -> {
                             neuralSpeechClient.sendClientText("Speak this clearly, warmly, and naturally at an easy teacher pace without skipping anything: $cleaned")
@@ -1351,7 +1351,7 @@ class BudsService : Service() {
                         }
                         else -> {}
                     }
-                }
+                })
             }
 
             // Rolling inactivity guard (10s to start audio, 7.5s inter-chunk silence, 120s max) so long classes never cut off mid-sentence.
@@ -1693,7 +1693,7 @@ class BudsService : Service() {
                         "hi" in lc -> CheviLanguage.HINDI
                         else -> CheviLanguage.ENGLISH
                     }
-                    running.speechOutput.speakImmediate(clean, lang) {}
+                    running.speakNeuralOrFallback(clean, lang)
                 }
             } else {
                 runCatching {

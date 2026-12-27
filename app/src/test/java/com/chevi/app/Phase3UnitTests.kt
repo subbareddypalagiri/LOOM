@@ -733,5 +733,32 @@ class Phase3UnitTests {
         assertEquals("Lean Hire", scorecard.verdict)
         assertEquals(65, scorecard.techDepth)
         assertTrue(scorecard.weakTopics.firstOrNull()?.studyHit != null)
+
+        // Primary round counter ignores follow-up grills
+        val mixedTurns = listOf(
+            com.chevi.app.interview.InterviewExchange(1, "Round 1", "DSA", false, "Q1"),
+            com.chevi.app.interview.InterviewExchange(1, "Round 1 · Follow-up", "DSA", true, "FU1"),
+            com.chevi.app.interview.InterviewExchange(2, "Round 2", "System Design", false, "Q2"),
+        )
+        assertEquals(2, com.chevi.app.interview.InterviewParsers.countPrimaryRounds(mixedTurns))
+
+        // Scorecard PDF export text contains all 5 axes & transcript
+        val exportTxt = com.chevi.app.interview.InterviewParsers.buildScorecardExportText(
+            title = "Amazon",
+            modeLabel = "Real Mock",
+            difficultyLabel = "Hard",
+            card = scorecard,
+            exchanges = mixedTurns,
+        )
+        assertTrue(exportTxt.contains("Technical Depth: 65%"))
+        assertTrue(exportTxt.contains("Amazon"))
+        assertTrue(exportTxt.contains("TRANSCRIPT:"))
+
+        // Deep Learn cache filenames isolate languages cleanly
+        val teFile = com.chevi.app.learn.LearnStore.buildDeepCacheFileName("Java Programming", 3, 1, "Telugu")
+        val enFile = com.chevi.app.learn.LearnStore.buildDeepCacheFileName("Java Programming", 3, 1, "English")
+        assertTrue(teFile.contains("telugu"))
+        assertTrue(enFile.contains("english"))
+        assertFalse(teFile == enFile)
     }
 }

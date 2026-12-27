@@ -1,7 +1,10 @@
 package com.chevi.app.ui
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.speech.RecognizerIntent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,11 +49,15 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Warning
@@ -97,9 +104,12 @@ import com.chevi.app.interview.CompanyTier
 import com.chevi.app.interview.InterviewDifficulty
 import com.chevi.app.interview.InterviewKind
 import com.chevi.app.interview.InterviewMode
+import com.chevi.app.interview.InterviewParsers
+import com.chevi.app.interview.InterviewRecord
 import com.chevi.app.interview.InterviewScreen
 import com.chevi.app.interview.InterviewStore
 import com.chevi.app.interview.InterviewUiState
+import com.chevi.app.learn.LearnPdfExporter
 import com.chevi.app.learn.MasterSyllabusCatalog
 import com.chevi.app.learn.SearchHit
 
@@ -169,6 +179,11 @@ fun InterviewTab(
                 onToggleSubject = { store.toggleSubject(it) },
                 onSelectMode = { store.setMode(it) },
                 onSelectDifficulty = { store.setDifficulty(it) },
+                onSelectRounds = { store.setTotalRounds(it) },
+                onSelectLanguage = { store.setPreferredLanguage(it) },
+                onViewHistory = { store.viewHistoryRecord(it) },
+                onDeleteHistory = { store.deleteHistoryRecord(it) },
+                onClearHistory = { store.clearHistory() },
                 onStartSubjectInterview = {
                     if (state.selectedSubjects.isEmpty()) {
                         Toast.makeText(ctx, "Pick at least 1 subject first", Toast.LENGTH_SHORT).show()
@@ -189,6 +204,8 @@ fun InterviewTab(
                 onClearCv = { store.clearCv() },
                 onSelectMode = { store.setMode(it) },
                 onSelectDifficulty = { store.setDifficulty(it) },
+                onSelectRounds = { store.setTotalRounds(it) },
+                onSelectLanguage = { store.setPreferredLanguage(it) },
                 onStartInterview = { store.startInterview() },
                 onJumpTopic = { query ->
                     val hit = com.chevi.app.learn.LearnSearchIndex.search(query, maxResults = 1).firstOrNull()
@@ -200,16 +217,43 @@ fun InterviewTab(
                 state = state,
                 liveCallActive = liveCallActive,
                 onBack = { store.setScreen(InterviewScreen.SETUP) },
-                onStartLiveCall = onStartLiveCall,
+                onStartLiveCallWithContext = {
+                    val contextPrompt = store.buildLiveCallContextPrompt()
+                    if (liveCallActive) {
+                        onSpeakQuestion(contextPrompt)
+                    } else {
+                        onStartLiveCall()
+                        Toast.makeText(ctx, "Live Call starting — tap Buds icon once connected to sync question!", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onSpeak = onSpeakQuestion,
                 onRevealHint = { store.revealHint() },
                 onSubmitAnswer = { ans, code -> store.submitAnswer(ans, code) },
+                onRetryGrading = { store.retryLastAnswerGrading() },
                 onFinish = { store.finishAndBuildScorecard() },
             )
 
             InterviewScreen.REPORT -> InterviewReportScreen(
                 state = state,
                 onJumpToLearn = onJumpToLearnTopic,
+                onExportPdf = {
+                    val card = state.scorecard ?: return@InterviewReportScreen
+                    val title = if (state.kind == InterviewKind.COMPANY_CV) {
+                        CompanyRubricsCatalog.byId(state.selectedCompanyId)?.name ?: "Company Mock"
+                    } else {
+                        state.selectedSubjects.take(2).joinToString(" & ").ifBlank { "Subject Deep Dive" }
+                    }
+                    val txt = InterviewParsers.buildScorecardExportText(
+                        title = title,
+                        modeLabel = state.mode.label,
+                        difficultyLabel = state.difficulty.label,
+                        card = card,
+                        exchanges = state.exchanges,
+                    )
+                    LearnPdfExporter.exportAndSharePdf(ctx, "$title Interview Scorecard", txt).onFailure {
+                        Toast.makeText(ctx, "PDF export failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                    }
+                },
                 onRetry = { store.startInterview() },
                 onBackHub = {
                     store.resetSession()
@@ -217,6 +261,39 @@ fun InterviewTab(
                 },
             )
         }
+    }
+
+    state.viewingHistoryRecord?.let { rec ->
+        HistoryRecordDetailSheet(
+            record = rec,
+            onDismiss = { store.viewHistoryRecord(null) },
+            onDelete = { store.deleteHistoryRecord(rec.id) },
+            onExportPdf = {
+                val card = com.chevi.app.interview.InterviewScorecard(
+                    verdict = rec.verdict,
+                    overallScore = rec.overallScore,
+                    techDepth = rec.techDepth,
+                    problemSolving = rec.problemSolving,
+                    cvDefense = rec.cvDefense,
+                    communication = rec.communication,
+                    companyFit = rec.companyFit,
+                    summaryFeedback = rec.summaryFeedback,
+                    weakTopics = rec.weakTopics.map { com.chevi.app.interview.WeakTopicInsight(it, "", null) },
+                    cvImprovements = rec.cvImprovements,
+                    nextSteps = rec.nextSteps,
+                )
+                val txt = InterviewParsers.buildScorecardExportText(
+                    title = rec.title,
+                    modeLabel = rec.mode.label,
+                    difficultyLabel = rec.difficulty.label,
+                    card = card,
+                    exchanges = rec.exchanges,
+                )
+                LearnPdfExporter.exportAndSharePdf(ctx, "${rec.title} Scorecard", txt).onFailure {
+                    Toast.makeText(ctx, "PDF export failed: ${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
     }
 
     if (showPasteCvSheet) {
@@ -242,6 +319,11 @@ private fun InterviewHubScreen(
     onToggleSubject: (String) -> Unit,
     onSelectMode: (InterviewMode) -> Unit,
     onSelectDifficulty: (InterviewDifficulty) -> Unit,
+    onSelectRounds: (Int) -> Unit,
+    onSelectLanguage: (String) -> Unit,
+    onViewHistory: (InterviewRecord) -> Unit,
+    onDeleteHistory: (Long) -> Unit,
+    onClearHistory: () -> Unit,
     onStartSubjectInterview: () -> Unit,
 ) {
     var selectedTier by remember { mutableStateOf<CompanyTier?>(null) }
@@ -398,8 +480,12 @@ private fun InterviewHubScreen(
                     ModeAndDifficultySelector(
                         mode = state.mode,
                         difficulty = state.difficulty,
+                        totalRounds = state.totalRounds,
+                        preferredLanguage = state.preferredLanguage,
                         onSelectMode = onSelectMode,
                         onSelectDifficulty = onSelectDifficulty,
+                        onSelectRounds = onSelectRounds,
+                        onSelectLanguage = onSelectLanguage,
                     )
                     Button(
                         onClick = onStartSubjectInterview,
@@ -415,14 +501,27 @@ private fun InterviewHubScreen(
 
         if (state.history.isNotEmpty()) {
             item(key = "iv_hist_head") {
-                Text("RECENT INTERVIEW HISTORY (${state.history.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldBright)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("RECENT INTERVIEW HISTORY (${state.history.size})", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldBright)
+                    Text(
+                        text = "Clear all",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LoomPalette.Coral,
+                        modifier = Modifier.clickable { onClearHistory() }.padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
             }
-            items(state.history.take(8), key = { it.id }) { rec ->
+            items(state.history.take(12), key = { it.id }) { rec ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = LoomPalette.CardMatte,
                     border = BorderStroke(1.dp, LoomPalette.Hairline),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().pressScale().clickable { onViewHistory(rec) },
                 ) {
                     Row(
                         modifier = Modifier.padding(12.dp),
@@ -431,7 +530,7 @@ private fun InterviewHubScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(rec.title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${rec.mode.label} · ${rec.difficulty.label} · ${rec.verdict}", fontSize = 10.5.sp, color = LoomPalette.TextSecondary)
+                            Text("${rec.mode.label} · ${rec.difficulty.label} · ${rec.verdict} · Tap for report", fontSize = 10.5.sp, color = LoomPalette.TextSecondary)
                         }
                         Text(
                             text = "${"%.1f".format(rec.overallScore)}/10",
@@ -439,6 +538,9 @@ private fun InterviewHubScreen(
                             fontWeight = FontWeight.ExtraBold,
                             color = if (rec.overallScore >= 7.0) LoomPalette.Emerald else if (rec.overallScore >= 5.0) LoomPalette.GoldBright else LoomPalette.Coral,
                         )
+                        IconButton(onClick = { onDeleteHistory(rec.id) }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete history item", tint = LoomPalette.TextSecondary, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -493,8 +595,12 @@ private fun CompanyCard(company: CompanyBlueprint, modifier: Modifier, onClick: 
 private fun ModeAndDifficultySelector(
     mode: InterviewMode,
     difficulty: InterviewDifficulty,
+    totalRounds: Int,
+    preferredLanguage: String,
     onSelectMode: (InterviewMode) -> Unit,
     onSelectDifficulty: (InterviewDifficulty) -> Unit,
+    onSelectRounds: (Int) -> Unit,
+    onSelectLanguage: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("INTERVIEW MODE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldMuted)
@@ -527,6 +633,44 @@ private fun ModeAndDifficultySelector(
                 }
             }
         }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text("ROUNDS", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(3, 5, 6, 8, 10).forEach { r ->
+                        val sel = totalRounds == r
+                        Surface(
+                            shape = CircleShape,
+                            color = if (sel) LoomPalette.Emerald.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f),
+                            border = BorderStroke(1.dp, if (sel) LoomPalette.Emerald else Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier.clickable { onSelectRounds(r) },
+                        ) {
+                            Text("$r", fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) LoomPalette.Emerald else LoomPalette.TextSecondary, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("INTERVIEW LANGUAGE", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldMuted)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("English", "Telugu", "Hindi").forEach { lang ->
+                val sel = preferredLanguage.equals(lang, ignoreCase = true)
+                Surface(
+                    shape = CircleShape,
+                    color = if (sel) LoomPalette.Aqua.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, if (sel) LoomPalette.Aqua else Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.clickable { onSelectLanguage(lang) },
+                ) {
+                    Text(lang, fontSize = 10.5.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = if (sel) LoomPalette.Aqua else LoomPalette.TextSecondary, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
+                }
+            }
+        }
     }
 }
 
@@ -541,6 +685,8 @@ private fun CompanySetupScreen(
     onClearCv: () -> Unit,
     onSelectMode: (InterviewMode) -> Unit,
     onSelectDifficulty: (InterviewDifficulty) -> Unit,
+    onSelectRounds: (Int) -> Unit,
+    onSelectLanguage: (String) -> Unit,
     onStartInterview: () -> Unit,
     onJumpTopic: (String) -> Unit,
 ) {
@@ -702,8 +848,12 @@ private fun CompanySetupScreen(
                 ModeAndDifficultySelector(
                     mode = state.mode,
                     difficulty = state.difficulty,
+                    totalRounds = state.totalRounds,
+                    preferredLanguage = state.preferredLanguage,
                     onSelectMode = onSelectMode,
                     onSelectDifficulty = onSelectDifficulty,
+                    onSelectRounds = onSelectRounds,
+                    onSelectLanguage = onSelectLanguage,
                 )
                 Button(
                     onClick = onStartInterview,
@@ -726,15 +876,28 @@ private fun InterviewRoomScreen(
     state: InterviewUiState,
     liveCallActive: Boolean,
     onBack: () -> Unit,
-    onStartLiveCall: () -> Unit,
+    onStartLiveCallWithContext: () -> Unit,
     onSpeak: (String) -> Unit,
     onRevealHint: () -> Unit,
     onSubmitAnswer: (String, String) -> Unit,
+    onRetryGrading: () -> Unit,
     onFinish: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     var answerDraft by remember { mutableStateOf("") }
     var codeDraft by remember { mutableStateOf("") }
     var showCodeBox by remember { mutableStateOf(false) }
+
+    val primaryCount = InterviewParsers.countPrimaryRounds(state.exchanges)
+    val onFollowUp = state.exchanges.lastOrNull()?.isFollowUp == true
+    val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+            if (spoken.isNotBlank()) {
+                answerDraft = if (answerDraft.isBlank()) spoken else "${answerDraft.trim()} $spoken"
+            }
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(Color(0xFF060B10))) {
         // Top Header
@@ -748,7 +911,13 @@ private fun InterviewRoomScreen(
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = LoomPalette.TextPrimary)
                 }
                 Column {
-                    Text("${state.mode.label.uppercase()} · Q ${state.exchanges.size}/${state.totalRounds}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                    val fuTag = if (onFollowUp) " · +FU" else ""
+                    Text(
+                        text = "${state.mode.label.uppercase()} · Q $primaryCount/${state.totalRounds}$fuTag",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (onFollowUp) LoomPalette.Coral else LoomPalette.GoldBright,
+                    )
                     Text(
                         text = if (state.kind == InterviewKind.COMPANY_CV) CompanyRubricsCatalog.byId(state.selectedCompanyId)?.name ?: "Interview" else "Subject Deep Grill",
                         fontSize = 14.sp,
@@ -758,8 +927,8 @@ private fun InterviewRoomScreen(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onStartLiveCall, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.Headphones, contentDescription = "Buds voice", tint = if (liveCallActive) LoomPalette.Emerald else LoomPalette.Aqua)
+                IconButton(onClick = onStartLiveCallWithContext, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Headphones, contentDescription = "Buds voice interview", tint = if (liveCallActive) LoomPalette.Emerald else LoomPalette.Aqua)
                 }
                 OutlinedButton(
                     onClick = onFinish,
@@ -857,7 +1026,32 @@ private fun InterviewRoomScreen(
             }
             if (state.activeError.isNotBlank()) {
                 item(key = "iv_err") {
-                    Text(state.activeError, fontSize = 12.sp, color = LoomPalette.Coral)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LoomPalette.Coral.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, LoomPalette.Coral.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(state.activeError, fontSize = 12.sp, color = LoomPalette.Coral, modifier = Modifier.weight(1f))
+                            if (state.canRetryGrading) {
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = onRetryGrading,
+                                    border = BorderStroke(1.dp, LoomPalette.Coral),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = LoomPalette.Coral, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(3.dp))
+                                    Text("Retry", fontSize = 11.sp, color = LoomPalette.Coral, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -906,6 +1100,29 @@ private fun InterviewRoomScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("Code", fontSize = 11.sp, color = LoomPalette.TextPrimary)
                 }
+                OutlinedButton(
+                    onClick = {
+                        val langTag = when {
+                            state.preferredLanguage.equals("Telugu", ignoreCase = true) -> "te-IN"
+                            state.preferredLanguage.equals("Hindi", ignoreCase = true) -> "hi-IN"
+                            else -> "en-IN"
+                        }
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your interview answer...")
+                        }
+                        runCatching { speechLauncher.launch(intent) }.onFailure {
+                            Toast.makeText(ctx, "Voice input unavailable on this device", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Voice answer", modifier = Modifier.size(15.dp), tint = LoomPalette.Aqua)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Mic", fontSize = 11.sp, color = LoomPalette.Aqua)
+                }
                 Button(
                     onClick = {
                         if (answerDraft.isNotBlank() || codeDraft.isNotBlank()) {
@@ -919,7 +1136,7 @@ private fun InterviewRoomScreen(
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Submit Answer →", fontWeight = FontWeight.Bold)
+                    Text("Submit →", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -930,6 +1147,7 @@ private fun InterviewRoomScreen(
 private fun InterviewReportScreen(
     state: InterviewUiState,
     onJumpToLearn: (SearchHit) -> Unit,
+    onExportPdf: () -> Unit,
     onRetry: () -> Unit,
     onBackHub: () -> Unit,
 ) {
@@ -1045,18 +1263,128 @@ private fun InterviewReportScreen(
         }
 
         item(key = "rep_actions") {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = onBackHub, modifier = Modifier.weight(1f)) {
-                    Text("Back to Hub", color = LoomPalette.TextPrimary)
-                }
-                Button(
-                    onClick = onRetry,
-                    colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.GoldBright, contentColor = LoomPalette.AbyssalBg),
-                    modifier = Modifier.weight(1f),
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onExportPdf,
+                    border = BorderStroke(1.dp, LoomPalette.Coral.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Retake Interview", fontWeight = FontWeight.Bold)
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = LoomPalette.Coral, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export & Share PDF Scorecard", color = LoomPalette.Coral, fontWeight = FontWeight.Bold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = onBackHub, modifier = Modifier.weight(1f)) {
+                        Text("Back to Hub", color = LoomPalette.TextPrimary)
+                    }
+                    Button(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.GoldBright, contentColor = LoomPalette.AbyssalBg),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Retake Interview", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HistoryRecordDetailSheet(
+    record: InterviewRecord,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+    onExportPdf: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color(0xFF0A1218),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("SAVED INTERVIEW REPORT · ${record.language.uppercase()}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldMuted)
+                    Text(record.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = LoomPalette.TextPrimary)
+                    Text("${record.mode.label} · ${record.difficulty.label} · ${record.verdict}", fontSize = 11.5.sp, color = LoomPalette.Aqua)
+                }
+                Text(
+                    text = "${"%.1f".format(record.overallScore)}/10",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (record.overallScore >= 7.0) LoomPalette.Emerald else if (record.overallScore >= 5.0) LoomPalette.GoldBright else LoomPalette.Coral,
+                )
+            }
+            if (record.techDepth > 0 || record.problemSolving > 0 || record.communication > 0) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf(
+                        "Technical Depth" to record.techDepth,
+                        "Problem Solving" to record.problemSolving,
+                        "CV Defense" to record.cvDefense,
+                        "Communication" to record.communication,
+                        "Company Fit" to record.companyFit,
+                    ).forEach { (label, pct) ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(label, fontSize = 11.5.sp, color = LoomPalette.TextSecondary)
+                            Text("$pct%", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.TextPrimary)
+                        }
+                        LinearProgressIndicator(
+                            progress = { (pct / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                            color = if (pct >= 70) LoomPalette.Emerald else if (pct >= 50) LoomPalette.GoldBright else LoomPalette.Coral,
+                            trackColor = Color.White.copy(alpha = 0.08f),
+                        )
+                    }
+                }
+            }
+            if (record.summaryFeedback.isNotBlank()) {
+                Text(record.summaryFeedback, fontSize = 12.5.sp, color = LoomPalette.TextPrimary, lineHeight = 18.sp)
+            }
+            if (record.weakTopics.isNotEmpty()) {
+                Text("Weak Topics: ${record.weakTopics.joinToString(", ")}", fontSize = 12.sp, color = LoomPalette.Coral, fontWeight = FontWeight.SemiBold)
+            }
+            if (record.exchanges.isNotEmpty()) {
+                HorizontalDivider(color = LoomPalette.Hairline)
+                Text("TRANSCRIPT (${record.exchanges.size} TURNS)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                record.exchanges.forEachIndexed { i, ex ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.04f))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text("Q${i + 1} · ${ex.topicTag}${ex.scoreOutOf10?.let { " ($it/10)" } ?: ""}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                        Text(ex.question, fontSize = 12.sp, color = LoomPalette.TextPrimary)
+                        if (ex.userAnswer.isNotBlank()) Text("You: ${ex.userAnswer}", fontSize = 11.5.sp, color = LoomPalette.TextSecondary)
+                        if (ex.missing.isNotBlank()) Text("Gap: ${ex.missing}", fontSize = 11.sp, color = LoomPalette.Coral)
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = onDelete,
+                    border = BorderStroke(1.dp, LoomPalette.Coral.copy(alpha = 0.5f)),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Delete", color = LoomPalette.Coral) }
+                Button(
+                    onClick = onExportPdf,
+                    colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.Aqua, contentColor = LoomPalette.AbyssalBg),
+                    modifier = Modifier.weight(1f),
+                ) { Text("Export PDF", fontWeight = FontWeight.Bold) }
+            }
+            Spacer(Modifier.height(14.dp))
         }
     }
 }

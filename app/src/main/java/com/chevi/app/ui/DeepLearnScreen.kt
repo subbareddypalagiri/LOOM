@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.chevi.app.learn.AudioLectureState
 import com.chevi.app.learn.DeepLearnChapterState
 import com.chevi.app.learn.DeepLearnDetail
 import com.chevi.app.learn.DeepLearnSubModule
@@ -98,6 +100,8 @@ fun DeepLearnMasterclassScreen(
     onNextChapterDeepLearn: () -> Unit,
     onOpenQuiz: () -> Unit,
     onPlayAudioLecture: (Int) -> Unit = {},
+    onToggleAudioPause: () -> Unit = {},
+    audioState: AudioLectureState = AudioLectureState(),
     onExportPdf: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
@@ -166,21 +170,48 @@ fun DeepLearnMasterclassScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    val isThisChapterPlaying = audioState.isPlaying &&
+                        audioState.chapterNumber == deepLearn.chapterNumber &&
+                        !audioState.isPaused
+                    val isThisChapterPaused = audioState.isPlaying &&
+                        audioState.chapterNumber == deepLearn.chapterNumber &&
+                        audioState.isPaused
+                    val listenAccent = if (isThisChapterPlaying) LoomPalette.GoldBright else LoomPalette.Emerald
                     Surface(
                         shape = CircleShape,
-                        color = LoomPalette.Emerald.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, LoomPalette.Emerald.copy(alpha = 0.45f)),
+                        color = listenAccent.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, listenAccent.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .pressScale()
-                            .clickable { onPlayAudioLecture(activeIdx) },
+                            .clickable {
+                                if (isThisChapterPlaying || isThisChapterPaused) {
+                                    onToggleAudioPause()
+                                } else {
+                                    onPlayAudioLecture(activeIdx)
+                                }
+                            },
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "Play Audio Lecture", tint = LoomPalette.Emerald, modifier = Modifier.size(13.dp))
-                            Text("Listen", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Emerald)
+                            Icon(
+                                if (isThisChapterPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                contentDescription = if (isThisChapterPlaying) "Pause Audio Lecture" else "Play Audio Lecture",
+                                tint = listenAccent,
+                                modifier = Modifier.size(13.dp),
+                            )
+                            Text(
+                                text = when {
+                                    isThisChapterPlaying -> "Pause"
+                                    isThisChapterPaused -> "Resume"
+                                    else -> "Listen"
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = listenAccent,
+                            )
                         }
                     }
                     Surface(

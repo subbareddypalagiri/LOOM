@@ -42,10 +42,21 @@ object LearnPhotoToCourse {
         context: Context,
         bitmap: Bitmap,
         hintTitle: String = "",
-    ): ExtractedCourse? = withContext(Dispatchers.IO) {
+    ): ExtractedCourse? = extractFromBitmapWithReason(context, bitmap, hintTitle).first
+
+    suspend fun extractFromBitmapWithReason(
+        context: Context,
+        bitmap: Bitmap,
+        hintTitle: String = "",
+    ): Pair<ExtractedCourse?, String?> = withContext(Dispatchers.IO) {
         val settings = SettingsStore.get(context).current()
+        if (settings.provider != com.chevi.app.data.LlmProvider.GEMINI_DIRECT) {
+            return@withContext null to "Photo scanning needs Gemini Direct in Settings — or paste your syllabus text below."
+        }
         val apiKey = settings.debugApiKey.replace(Regex("\\s+"), "")
-        if (apiKey.isBlank()) return@withContext null
+        if (apiKey.isBlank()) {
+            return@withContext null to "Add your Gemini API key in Settings first — or paste syllabus text below."
+        }
 
         val jpegBytes = ByteArrayOutputStream().use { bos ->
             val maxSide = 1280
@@ -76,6 +87,7 @@ object LearnPhotoToCourse {
         ).toString()
 
         val candidates = listOf(settings.modelName.takeIf { it.startsWith("gemini") } ?: "gemini-2.5-flash", "gemini-2.5-flash", "gemini-2.0-flash").distinct()
+        var lastErr = "Could not extract chapters — try brighter light or clearer angle."
         for (model in candidates) {
             var conn: HttpURLConnection? = null
             try {
@@ -97,15 +109,19 @@ object LearnPhotoToCourse {
                         ?.let { parts ->
                             (0 until parts.length()).joinToString("\n") { parts.optJSONObject(it)?.optString("text").orEmpty() }
                         }.orEmpty()
-                    return@withContext parseExtractedCourseJson(text, hintTitle)
+                    val parsed = parseExtractedCourseJson(text, hintTitle)
+                    if (parsed != null) return@withContext parsed to null
+                } else {
+                    lastErr = "Gemini Vision returned HTTP ${conn.responseCode} — check API key or retry."
                 }
             } catch (e: Exception) {
+                lastErr = "Network error while reading photo: ${e.message ?: "check internet"}"
                 CheviLogger.w("LearnPhotoToCourse", "Vision syllabus extract failed on $model", e)
             } finally {
                 conn?.disconnect()
             }
         }
-        null
+        null to lastErr
     }
 
     suspend fun extractFromText(

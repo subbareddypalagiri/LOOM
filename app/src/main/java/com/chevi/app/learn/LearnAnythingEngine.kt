@@ -2060,10 +2060,11 @@ class LearnStore private constructor(context: Context) {
             ?: cur.chapters.firstOrNull()
             ?: LearnChapter(number = chapterNumber, title = cur.lessonTitle.ifBlank { cur.courseTitle.ifBlank { "Chapter $chapterNumber" } })
         val course = cur.courseTitle.ifBlank { "Core Subject" }
+        val lang = cur.preferredLanguage.ifBlank { "Telugu" }
         val subs = MasterDeepLearnCatalog.buildSubModules(course, ch, cur.completedDeepSubKeys)
         val cachedDetails = mutableMapOf<Int, DeepLearnDetail>()
         subs.forEach { sub ->
-            loadCachedDeepDetail(course, ch.number, sub.index)?.let { cachedDetails[sub.index] = it }
+            loadCachedDeepDetail(course, ch.number, sub.index, lang)?.let { cachedDetails[sub.index] = it }
         }
         val startIndex = initialSubIndex?.coerceIn(0, (subs.size - 1).coerceAtLeast(0))
             ?: subs.firstOrNull { !it.completed }?.index
@@ -2198,7 +2199,7 @@ class LearnStore private constructor(context: Context) {
             }.getOrNull()
 
             val detail = parsed ?: buildFallbackDeepDetail(course, dl.chapterTitle, sub, lang)
-            saveCachedDeepDetail(course, dl.chapterNumber, sub.index, detail)
+            saveCachedDeepDetail(course, dl.chapterNumber, sub.index, lang, detail)
 
             updateLiveOnly { st ->
                 if (st.deepLearn.chapterNumber != chapterNumber) st
@@ -2244,13 +2245,12 @@ class LearnStore private constructor(context: Context) {
         )
     }
 
-    private fun deepCacheFile(course: String, chapterNum: Int, subIndex: Int): File {
+    private fun deepCacheFile(course: String, chapterNum: Int, subIndex: Int, language: String): File {
         val dir = File(appContext.filesDir, "learn_deep_cache").apply { mkdirs() }
-        val slug = course.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(32).ifBlank { "course" }
-        return File(dir, "${slug}_ch${chapterNum}_sub${subIndex}.json")
+        return File(dir, buildDeepCacheFileName(course, chapterNum, subIndex, language))
     }
 
-    private fun saveCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int, d: DeepLearnDetail) {
+    private fun saveCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int, language: String, d: DeepLearnDetail) {
         if (d.source == "offline") return
         runCatching {
             val rulesArr = JSONArray().apply {
@@ -2273,12 +2273,12 @@ class LearnStore private constructor(context: Context) {
                 .put("common_mistakes", JSONArray(d.commonMistakes))
                 .put("interview_qa", qaArr)
                 .put("sketch", serializeSketch(d.sketch))
-            deepCacheFile(course, chapterNum, subIndex).writeText(root.toString())
+            deepCacheFile(course, chapterNum, subIndex, language).writeText(root.toString())
         }
     }
 
-    private fun loadCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int): DeepLearnDetail? {
-        val file = deepCacheFile(course, chapterNum, subIndex)
+    private fun loadCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int, language: String): DeepLearnDetail? {
+        val file = deepCacheFile(course, chapterNum, subIndex, language)
         if (!file.exists()) return null
         return runCatching {
             val raw = file.readText()
@@ -2977,6 +2977,12 @@ class LearnStore private constructor(context: Context) {
                 updatedAtMs = nowMs,
             )
             return updated.copy(boardQueue = buildBoardQueue(updated))
+        }
+
+        fun buildDeepCacheFileName(course: String, chapterNum: Int, subIndex: Int, language: String): String {
+            val slug = course.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(32).ifBlank { "course" }
+            val langSlug = language.lowercase().replace(Regex("[^a-z0-9]+"), "_").take(12).ifBlank { "en" }
+            return "${slug}_${langSlug}_ch${chapterNum}_sub${subIndex}.json"
         }
 
         fun buildBoardQueue(state: LearnBoardState): List<BoardRenderItem> {
