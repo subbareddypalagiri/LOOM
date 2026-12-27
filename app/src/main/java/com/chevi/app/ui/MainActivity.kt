@@ -525,7 +525,7 @@ private fun HomeTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(top = 12.dp, bottom = 104.dp),
+            .padding(top = 12.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         // 1. Compact Editorial Header (single balanced row)
@@ -1239,7 +1239,7 @@ private fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         LoomStudioHeader(eyebrow = "LOOM PREFERENCES", title = "Settings")
@@ -1797,7 +1797,7 @@ private fun DiagnosticsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         LoomStudioHeader(
@@ -1930,7 +1930,7 @@ private fun ProfileTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         LoomStudioHeader(eyebrow = "PERSONALIZATION", title = "Profile")

@@ -337,7 +337,7 @@ private fun InterviewHubScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 84.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "iv_header") {

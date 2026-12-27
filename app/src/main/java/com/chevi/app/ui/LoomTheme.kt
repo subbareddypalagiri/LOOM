@@ -608,15 +608,17 @@ private data class DockTabSpec(
 private val LOOM_DOCK_TABS = listOf(
     DockTabSpec(0, "Home", Icons.Rounded.Home),
     DockTabSpec(1, "Learn", Icons.Rounded.AutoStories),
-    DockTabSpec(5, "Prep", Icons.Rounded.WorkOutline),
+    DockTabSpec(5, "Interview", Icons.Rounded.WorkOutline),
     DockTabSpec(3, "Audio", Icons.Rounded.Headphones),
-    DockTabSpec(2, "Tune", Icons.Rounded.Tune),
-    DockTabSpec(4, "You", Icons.Rounded.Person),
+    DockTabSpec(2, "Settings", Icons.Rounded.Tune),
+    DockTabSpec(4, "Profile", Icons.Rounded.Person),
 )
 
 /**
- * Signature floating Obsidian glass navigation dock with smart-label morphing pills,
- * diagonal Fresnel edge lighting, haptic tap feedback, and Live Call pulse badge.
+ * Clean, minimal, native-feeling bottom tab bar inspired by iOS / Linear:
+ * - Flush edge-to-edge dark obsidian surface with a single razor-thin top hairline
+ * - Equal-width fixed slots (icons never shift or bounce sideways)
+ * - Subtle 2dp top indicator bar + crisp brightness contrast for the active tab
  */
 @Composable
 fun LoomFloatingDock(
@@ -626,103 +628,43 @@ fun LoomFloatingDock(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    BoxWithConstraints(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
+            .background(Color(0xFA070A10))
+            .navigationBarsPadding(),
     ) {
-        val compact = maxWidth < 365.dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.5.dp)
+                .background(Color.White.copy(alpha = 0.09f)),
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .shadow(
-                    elevation = 22.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black,
-                    spotColor = Color(0xCC000000),
-                )
-                .clip(CircleShape)
-                .background(LoomPalette.DockGlass)
-                .drawWithCache {
-                    val sheen = Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.08f),
-                        0.45f to Color.Transparent,
-                    )
-                    val fresnel = Brush.linearGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.26f),
-                            Color.White.copy(alpha = 0.09f),
-                            Color.White.copy(alpha = 0.03f),
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    )
-                    val crest = Brush.horizontalGradient(
-                        listOf(Color.Transparent, Color.White.copy(alpha = 0.28f), Color.Transparent),
-                    )
-                    val strokePx = 1.dp.toPx()
-                    val r = size.height / 2f
-                    onDrawBehind {
-                        drawRect(brush = sheen)
-                        drawRoundRect(
-                            brush = fresnel,
-                            cornerRadius = CornerRadius(r, r),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = strokePx),
-                        )
-                        drawLine(
-                            brush = crest,
-                            start = Offset(28.dp.toPx(), strokePx),
-                            end = Offset(size.width - 28.dp.toPx(), strokePx),
-                            strokeWidth = strokePx,
-                        )
-                    }
-                }
-                .padding(horizontal = 6.dp),
+                .height(58.dp)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             LOOM_DOCK_TABS.forEach { spec ->
                 val selected = selectedTab == spec.tabIndex
-                val iconTint by animateColorAsState(
-                    if (selected) LoomPalette.GoldBright else Color(0xFF7B8BA3),
-                    tween(180),
-                    label = "dock_tint_${spec.tabIndex}",
+                val tint by animateColorAsState(
+                    if (selected) LoomPalette.TextPrimary else Color(0xFF6B7A90),
+                    tween(160),
+                    label = "tab_tint_${spec.tabIndex}",
                 )
-                val iconScale by animateFloatAsState(
-                    if (selected) 1.04f else 1.0f,
-                    LoomMotion.PressSpring,
-                    label = "dock_scale_${spec.tabIndex}",
+                val indicatorAlpha by animateFloatAsState(
+                    if (selected) 1f else 0f,
+                    tween(160),
+                    label = "tab_ind_${spec.tabIndex}",
                 )
                 val src = remember { MutableInteractionSource() }
-                val pressed by src.collectIsPressedAsState()
-                val pressFactor by animateFloatAsState(
-                    if (pressed) 0.90f else 1f,
-                    LoomMotion.PressSpring,
-                    label = "dock_press_${spec.tabIndex}",
-                )
-
-                Surface(
-                    shape = CircleShape,
-                    color = if (selected) LoomPalette.Gold.copy(alpha = 0.16f) else Color.Transparent,
-                    border = if (selected) {
-                        BorderStroke(
-                            1.dp,
-                            Brush.verticalGradient(
-                                listOf(LoomPalette.GoldBright.copy(alpha = 0.55f), LoomPalette.Aqua.copy(alpha = 0.16f)),
-                            ),
-                        )
-                    } else null,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .height(46.dp)
-                        .graphicsLayer {
-                            scaleX = pressFactor
-                            scaleY = pressFactor
-                        }
-                        .animateContentSize(animationSpec = LoomMotion.PillExpand)
-                        .clip(CircleShape)
+                        .weight(1f)
+                        .height(58.dp)
                         .clickable(
                             interactionSource = src,
                             indication = null,
@@ -732,28 +674,24 @@ fun LoomFloatingDock(
                             onSelectTab(spec.tabIndex)
                         },
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(
-                            horizontal = if (selected) {
-                                if (compact) 11.dp else 14.dp
-                            } else {
-                                if (compact) 9.dp else 12.dp
-                            },
-                        ),
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .width(20.dp)
+                            .height(2.dp)
+                            .clip(CircleShape)
+                            .background(LoomPalette.GoldBright.copy(alpha = indicatorAlpha)),
+                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Box(contentAlignment = Alignment.TopEnd) {
                             Icon(
                                 imageVector = spec.icon,
                                 contentDescription = spec.label,
-                                tint = iconTint,
-                                modifier = Modifier
-                                    .size(if (selected) 20.dp else 22.dp)
-                                    .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                    },
+                                tint = if (selected) LoomPalette.GoldBright else tint,
+                                modifier = Modifier.size(21.dp),
                             )
                             if (spec.tabIndex == 0 && liveCallActive && !selected) {
                                 Box(
@@ -764,18 +702,14 @@ fun LoomFloatingDock(
                                 )
                             }
                         }
-                        if (selected) {
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = spec.label,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.1.sp,
-                                color = LoomPalette.GoldBright,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
+                        Text(
+                            text = spec.label,
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = tint,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
                     }
                 }
             }
