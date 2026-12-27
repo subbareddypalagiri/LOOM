@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.TaskAlt
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -206,7 +208,7 @@ fun CatchUpSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0A1218),
+        containerColor = LoomPalette.SheetObsidian,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
     ) {
@@ -360,12 +362,12 @@ fun CatchUpSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(Icons.Rounded.MarkChatUnread, contentDescription = null, tint = LoomPalette.Emerald, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.TaskAlt, contentDescription = null, tint = LoomPalette.Emerald, modifier = Modifier.size(15.dp))
                         Text(t.title, fontSize = 13.sp, color = LoomPalette.TextPrimary, modifier = Modifier.weight(1f))
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
 }
@@ -406,7 +408,7 @@ fun SpeakingCoachSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0A1218),
+        containerColor = LoomPalette.SheetObsidian,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
     ) {
@@ -531,6 +533,12 @@ fun SpeakingCoachSheet(
                             Text("CLARITY SCORE: ${metrics.clarityScore}%", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = if (metrics.clarityScore >= 75) LoomPalette.Emerald else LoomPalette.GoldBright)
                             Text("${metrics.wordCount} words · ${metrics.fillerCount} fillers", fontSize = 11.sp, color = LoomPalette.TextSecondary)
                         }
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { (metrics.clarityScore / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                            color = if (metrics.clarityScore >= 75) LoomPalette.Emerald else LoomPalette.GoldBright,
+                            trackColor = Color.White.copy(alpha = 0.08f),
+                        )
                         if (metrics.fillerHits.isNotEmpty()) {
                             Text(
                                 "Fillers spotted: ${metrics.fillerHits.entries.joinToString(", ") { "${it.key} (${it.value}×)" }}",
@@ -569,7 +577,7 @@ fun SpeakingCoachSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
 }
@@ -651,7 +659,7 @@ fun SnapExplainSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0A1218),
+        containerColor = LoomPalette.SheetObsidian,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
     ) {
@@ -738,7 +746,7 @@ fun SnapExplainSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
 }
@@ -837,7 +845,7 @@ fun MemoryVaultSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color(0xFF0A1218),
+        containerColor = LoomPalette.SheetObsidian,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
     ) {
@@ -971,7 +979,7 @@ fun MemoryVaultSheet(
                     Text("• $act", fontSize = 12.sp, color = LoomPalette.TextSecondary)
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
 }

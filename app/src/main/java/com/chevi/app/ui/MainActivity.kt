@@ -14,15 +14,22 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,12 +40,15 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -47,6 +57,33 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhoneInTalk
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.RingVolume
+import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.filled.BluetoothAudio
 import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Clear
@@ -98,6 +135,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -132,10 +171,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        @Suppress("DEPRECATION")
-        window.statusBarColor = android.graphics.Color.parseColor("#06080D")
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = android.graphics.Color.parseColor("#0B0F17")
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
 
         val autoRequestMic = intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) ?: false
 
@@ -152,6 +191,7 @@ class MainActivity : ComponentActivity() {
                     onSurface = LoomPalette.TextPrimary,
                     onSurfaceVariant = LoomPalette.TextSecondary,
                 ),
+                typography = LoomTypography,
             ) {
                 LoomMainScreen(autoRequestMic = autoRequestMic, resumeTick = tick)
             }
@@ -293,185 +333,159 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
         }
     }
 
-    LoomAuroraBackdrop(isActive = serviceState.liveCallActive || serviceState.micActive) {
+    LoomAuroraBackdrop(
+        isActive = serviceState.liveCallActive || serviceState.micActive,
+        voicePhase = serviceState.phase,
+        isMuted = serviceState.liveCallMuted,
+    ) {
         Scaffold(
             containerColor = Color.Transparent,
-            bottomBar = {
-                AnimatedVisibility(
-                    visible = !(selectedTab == 1 && isLearnFullscreen) && !(selectedTab == 5 && isInterviewFullscreen),
-                    enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
-                    exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(150)),
-                ) {
-                    Column {
-                        HorizontalDivider(color = LoomPalette.Hairline, thickness = 1.dp)
-                        NavigationBar(containerColor = LoomPalette.NavObsidian) {
-                            val navColors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = LoomPalette.GoldBright,
-                                selectedTextColor = LoomPalette.GoldBright,
-                                indicatorColor = LoomPalette.Gold.copy(alpha = 0.14f),
-                                unselectedIconColor = LoomPalette.TextSecondary,
-                                unselectedTextColor = LoomPalette.TextSecondary,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 0,
-                                onClick = { selectedTab = 0 },
-                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                label = { Text("Home", fontSize = 9.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 1,
-                                onClick = { selectedTab = 1 },
-                                icon = { Icon(Icons.Default.MenuBook, contentDescription = "Learn") },
-                                label = { Text("Learn", fontSize = 9.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 5,
-                                onClick = { selectedTab = 5 },
-                                icon = { Icon(Icons.Default.BusinessCenter, contentDescription = "Interview") },
-                                label = { Text("Interview", fontSize = 8.5.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 2,
-                                onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                                label = { Text("Settings", fontSize = 9.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = {
-                                    audioDiag = audioRouter.getDiagnostics()
-                                    TriggerManager.refreshAssistantStatus(ctx)
-                                    selectedTab = 3
-                                },
-                                icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = "Audio") },
-                                label = { Text("Audio", fontSize = 9.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 4,
-                                onClick = { selectedTab = 4 },
-                                icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                                label = { Text("Profile", fontSize = 9.sp, maxLines = 1, softWrap = false) },
-                                colors = navColors,
-                            )
-                        }
-                    }
-                }
-            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { padding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
             ) {
-                when (selectedTab) {
-                    0 -> HomeTab(
-                        state = serviceState,
-                        settings = settings,
-                        audioDiag = audioDiag,
-                        hasAllRecommendedPerms = hasMicPerm && hasCameraPerm && hasCallPerms && notifEnabledNow && screenEnabledNow && overlayEnabledNow,
-                        onStartBudsMode = {
-                            userStoppedService = false
-                            runWithVoicePermissions { BudsService.startService(ctx) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding(),
+                ) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            (fadeIn(tween(190)) + scaleIn(initialScale = 0.985f, animationSpec = tween(190))) togetherWith
+                                fadeOut(tween(120))
                         },
-                        onStopService = {
-                            userStoppedService = true
-                            BudsService.stop(ctx)
-                        },
-                        onTalkNow = { runWithVoicePermissions { BudsService.startTalk(ctx, "app_button") } },
-                        onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
-                        onToggleMute = { BudsService.toggleLiveMute(ctx) },
-                        onQuickPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
-                        onClearChat = { BudsService.clearChat(ctx) },
-                        onSelectVoicePreset = { preset -> settingsStore.update { it.withVoiceModePreset(preset) } },
-                        onToggleFastMode = { enabled -> settingsStore.update { it.copy(fastMode = enabled) } },
-                        onToggleBtMic = { enabled -> settingsStore.update { it.copy(preferBluetoothMic = enabled) } },
-                        onToggleAutoSleep = { enabled ->
-                            settingsStore.update { it.copy(autoSleepWithoutBuds = enabled) }
-                            BudsService.refreshSuperpowers(ctx)
-                        },
-                        onReadInEarbuds = { text ->
-                            runWithVoicePermissions {
-                                BudsService.startService(ctx)
-                                BudsService.announceInEarbuds(ctx, text)
-                            }
-                        },
-                        onOpenSettings = { selectedTab = 2 },
-                    )
-
-                    1 -> LearnBoardTab(
-                        onRunPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
-                        onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
-                        liveCallActive = serviceState.liveCallActive,
-                        onOpenInterviewStudio = { subjectTitle ->
-                            com.chevi.app.interview.InterviewStore.get(ctx).prepareSubjectInterview(subjectTitle)
-                            selectedTab = 5
-                        },
-                        onFullscreenChange = { isLearnFullscreen = it },
-                    )
-
-                    2 -> SettingsTab(
-                        settings = settings,
-                        audioRouter = audioRouter,
-                        hasMicPerm = hasMicPerm,
-                        hasCameraPerm = hasCameraPerm,
-                        hasCallPerms = hasCallPerms,
-                        notifEnabled = notifEnabledNow,
-                        screenEnabled = screenEnabledNow,
-                        overlayEnabled = overlayEnabledNow,
-                        resumeTick = resumeTick,
-                        onRequestCoreVoicePerms = { runWithVoicePermissions {} },
-                        onRequestCameraPerm = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
-                        onRequestCallPerms = {
-                            callPermissionsLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.READ_CONTACTS,
-                                    Manifest.permission.CALL_PHONE,
-                                    Manifest.permission.READ_PHONE_STATE,
-                                    Manifest.permission.ANSWER_PHONE_CALLS,
-                                ),
+                        label = "main_tab_swap",
+                    ) { tab ->
+                        when (tab) {
+                            0 -> HomeTab(
+                                state = serviceState,
+                                settings = settings,
+                                audioDiag = audioDiag,
+                                hasAllRecommendedPerms = hasMicPerm && hasCameraPerm && hasCallPerms && notifEnabledNow && screenEnabledNow && overlayEnabledNow,
+                                onStartBudsMode = {
+                                    userStoppedService = false
+                                    runWithVoicePermissions { BudsService.startService(ctx) }
+                                },
+                                onStopService = {
+                                    userStoppedService = true
+                                    BudsService.stop(ctx)
+                                },
+                                onTalkNow = { runWithVoicePermissions { BudsService.startTalk(ctx, "app_button") } },
+                                onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                                onToggleMute = { BudsService.toggleLiveMute(ctx) },
+                                onQuickPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
+                                onClearChat = { BudsService.clearChat(ctx) },
+                                onSelectVoicePreset = { preset -> settingsStore.update { it.withVoiceModePreset(preset) } },
+                                onToggleFastMode = { enabled -> settingsStore.update { it.copy(fastMode = enabled) } },
+                                onToggleBtMic = { enabled -> settingsStore.update { it.copy(preferBluetoothMic = enabled) } },
+                                onToggleAutoSleep = { enabled ->
+                                    settingsStore.update { it.copy(autoSleepWithoutBuds = enabled) }
+                                    BudsService.refreshSuperpowers(ctx)
+                                },
+                                onReadInEarbuds = { text ->
+                                    runWithVoicePermissions {
+                                        BudsService.startService(ctx)
+                                        BudsService.announceInEarbuds(ctx, text)
+                                    }
+                                },
+                                onOpenSettings = { selectedTab = 2 },
                             )
-                        },
-                        onTryFeaturePrompt = { prompt ->
-                            selectedTab = 0
-                            runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) }
-                        },
-                        onUpdate = { transform -> settingsStore.update(transform) },
-                    )
 
-                    3 -> DiagnosticsTab(
-                        audioDiag = audioDiag,
-                        triggerDiag = triggerDiag,
-                        onRefresh = {
-                            audioDiag = audioRouter.getDiagnostics()
-                            TriggerManager.refreshAssistantStatus(ctx)
-                        },
-                        onToggleTapTest = { enabled -> TriggerManager.setTapTestMode(enabled) },
-                        onOpenAssistantSettings = { TriggerManager.openDefaultAssistantSettings(ctx) },
-                    )
+                            1 -> LearnBoardTab(
+                                onRunPrompt = { prompt -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) } },
+                                onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                                liveCallActive = serviceState.liveCallActive,
+                                onOpenInterviewStudio = { subjectTitle ->
+                                    com.chevi.app.interview.InterviewStore.get(ctx).prepareSubjectInterview(subjectTitle)
+                                    selectedTab = 5
+                                },
+                                onFullscreenChange = { isLearnFullscreen = it },
+                            )
 
-                    4 -> ProfileTab(
-                        settings = settings,
-                        usage = usage,
-                        onUpdate = { transform -> settingsStore.update(transform) },
-                    )
+                            2 -> SettingsTab(
+                                settings = settings,
+                                audioRouter = audioRouter,
+                                hasMicPerm = hasMicPerm,
+                                hasCameraPerm = hasCameraPerm,
+                                hasCallPerms = hasCallPerms,
+                                notifEnabled = notifEnabledNow,
+                                screenEnabled = screenEnabledNow,
+                                overlayEnabled = overlayEnabledNow,
+                                resumeTick = resumeTick,
+                                onRequestCoreVoicePerms = { runWithVoicePermissions {} },
+                                onRequestCameraPerm = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                                onRequestCallPerms = {
+                                    callPermissionsLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_CONTACTS,
+                                            Manifest.permission.CALL_PHONE,
+                                            Manifest.permission.READ_PHONE_STATE,
+                                            Manifest.permission.ANSWER_PHONE_CALLS,
+                                        ),
+                                    )
+                                },
+                                onTryFeaturePrompt = { prompt ->
+                                    selectedTab = 0
+                                    runWithVoicePermissions { BudsService.sendTextPrompt(ctx, prompt) }
+                                },
+                                onUpdate = { transform -> settingsStore.update(transform) },
+                            )
 
-                    5 -> InterviewTab(
+                            3 -> DiagnosticsTab(
+                                audioDiag = audioDiag,
+                                triggerDiag = triggerDiag,
+                                onRefresh = {
+                                    audioDiag = audioRouter.getDiagnostics()
+                                    TriggerManager.refreshAssistantStatus(ctx)
+                                },
+                                onToggleTapTest = { enabled -> TriggerManager.setTapTestMode(enabled) },
+                                onOpenAssistantSettings = { TriggerManager.openDefaultAssistantSettings(ctx) },
+                            )
+
+                            4 -> ProfileTab(
+                                settings = settings,
+                                usage = usage,
+                                onUpdate = { transform -> settingsStore.update(transform) },
+                            )
+
+                            5 -> InterviewTab(
+                                liveCallActive = serviceState.liveCallActive,
+                                onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                                onSendLiveInstruction = { instruction -> BudsService.sendLiveInstruction(ctx, instruction) },
+                                onSpeakQuestion = { q -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, "Read this interview question clearly in a calm interviewer tone without answering it: $q") } },
+                                onJumpToLearnTopic = { hit ->
+                                    val learnStore = com.chevi.app.learn.LearnStore.get(ctx)
+                                    learnStore.loadMasterSyllabusForSubject(hit.courseTitle, learnStore.state.value.preferredLanguage)
+                                    learnStore.openDeepLearnChapter(hit.chapterNumber, autoStartFirst = true, initialSubIndex = hit.subIndex)
+                                    selectedTab = 1
+                                },
+                                onFullscreenChange = { isInterviewFullscreen = it },
+                            )
+                        }
+                    }
+                }
+
+                // Signature Floating Obsidian Glass Dock hovering above scrolling content
+                AnimatedVisibility(
+                    visible = !(selectedTab == 1 && isLearnFullscreen) && !(selectedTab == 5 && isInterviewFullscreen),
+                    enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(150)),
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                ) {
+                    LoomFloatingDock(
+                        selectedTab = selectedTab,
                         liveCallActive = serviceState.liveCallActive,
-                        onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
-                        onSendLiveInstruction = { instruction -> BudsService.sendLiveInstruction(ctx, instruction) },
-                        onSpeakQuestion = { q -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, "Read this interview question clearly in a calm interviewer tone without answering it: $q") } },
-                        onJumpToLearnTopic = { hit ->
-                            val learnStore = com.chevi.app.learn.LearnStore.get(ctx)
-                            learnStore.loadMasterSyllabusForSubject(hit.courseTitle, learnStore.state.value.preferredLanguage)
-                            learnStore.openDeepLearnChapter(hit.chapterNumber, autoStartFirst = true, initialSubIndex = hit.subIndex)
-                            selectedTab = 1
+                        onSelectTab = { nextTab ->
+                            if (nextTab == 3) {
+                                audioDiag = audioRouter.getDiagnostics()
+                                TriggerManager.refreshAssistantStatus(ctx)
+                            }
+                            selectedTab = nextTab
                         },
-                        onFullscreenChange = { isInterviewFullscreen = it },
                     )
                 }
             }
@@ -511,54 +525,46 @@ private fun HomeTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(top = 12.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        // Editorial Top Header
+        // 1. Compact Editorial Header (single balanced row)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "LOOM VOICE COMPANION",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 2.0.sp,
-                    color = LoomPalette.GoldMuted,
-                )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LoomSectionKicker(text = "LOOM · $activeProfile")
                 Text(
                     text = if (settings.userName.isNotBlank()) "Hey ${settings.userName}" else "Loom",
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp,
-                    color = LoomPalette.TextPrimary,
+                    style = androidx.compose.ui.text.TextStyle(
+                        fontSize = 29.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.8).sp,
+                        brush = LoomBrushes.StudioTitle,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LoomPillBadge(
-                    text = if (audioDiag.earbudsConnected) {
-                        audioDiag.connectedBudsName ?: "Earbuds"
-                    } else {
-                        "Phone Audio"
-                    },
-                    dotColor = if (audioDiag.earbudsConnected) LoomPalette.Aqua else LoomPalette.GoldMuted,
-                )
-                LoomPillBadge(
-                    text = "$activeProfile Mode",
-                    dotColor = LoomPalette.Gold,
-                )
-            }
+            Spacer(Modifier.width(10.dp))
+            LoomPillBadge(
+                text = if (audioDiag.earbudsConnected) {
+                    audioDiag.connectedBudsName ?: "Earbuds"
+                } else {
+                    "Phone Audio"
+                },
+                dotColor = if (audioDiag.earbudsConnected) LoomPalette.Aqua else LoomPalette.GoldMuted,
+            )
         }
 
-        // Hero Studio Orb Card
+        // 2. Hero Acoustic Stage (2-tier action layout, zero 360dp cramping)
         LoomGlassCard(
             elevated = true,
             accentBorder = state.liveCallActive || state.micActive,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+            modifier = Modifier.padding(horizontal = 18.dp),
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -581,87 +587,75 @@ private fun HomeTab(
                         state.phase == VoicePhase.THINKING -> "Thinking..."
                         state.phase == VoicePhase.SPEAKING -> "Speaking..."
                         state.running -> "Earbuds Ready"
-                        else -> "Tap the orb to start"
+                        else -> "Tap orb to talk"
                     },
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.2).sp,
+                    letterSpacing = (-0.25).sp,
                     color = if (state.liveCallActive) LoomPalette.Aqua else LoomPalette.TextPrimary,
                 )
 
-                if (state.partialUserText.isNotBlank()) {
-                    Text(
-                        text = state.partialUserText,
-                        fontSize = 12.sp,
-                        color = LoomPalette.TextSecondary,
-                    )
+                Text(
+                    text = state.partialUserText.ifBlank {
+                        if (state.liveCallActive) "Speak naturally anytime · tap orb to end" else "Ask anything hands-free in Telugu or English"
+                    },
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = LoomPalette.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.animateContentSize(),
+                )
+
+                if ((!settings.useDebugDirectApi && settings.proxyUrl.contains("api.chevi.app")) ||
+                    (settings.useDebugDirectApi && settings.debugApiKey.isBlank())
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LoomPalette.Gold.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, LoomPalette.Gold.copy(alpha = 0.32f)),
+                        modifier = Modifier.fillMaxWidth().loomPressable(onClick = onOpenSettings),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        ) {
+                            Icon(Icons.Rounded.Key, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Add your Gemini API key in Settings to unlock HD Neural voice.",
+                                fontSize = 11.5.sp,
+                                color = LoomPalette.GoldBright,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(16.dp))
+                        }
+                    }
                 }
 
-                if (!settings.useDebugDirectApi && settings.proxyUrl.contains("api.chevi.app")) {
-                    Text(
-                        "Pick Gemini Key in Settings & test connection before talking.",
-                        fontSize = 12.sp,
-                        color = LoomPalette.Gold,
-                    )
-                } else if (settings.useDebugDirectApi && settings.debugApiKey.isBlank()) {
-                    Text(
-                        "Paste your Gemini API key in Settings to unlock Neural Live Voice.",
-                        fontSize = 12.sp,
-                        color = LoomPalette.Gold,
-                    )
-                }
-
+                // Primary Action Row
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.06f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CircleShape)
-                            .clickable { if (state.running) onStopService() else onStartBudsMode() },
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 13.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (state.running) Icons.Default.Stop else Icons.Default.BluetoothAudio,
-                                contentDescription = null,
-                                tint = LoomPalette.TextPrimary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (state.running) "Stop Loom" else "Start Loom",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LoomPalette.TextPrimary,
-                            )
-                        }
-                    }
-
                     LoomPrimaryPillButton(
                         onClick = onTalkNow,
                         gradientColors = if (state.liveCallActive) {
                             listOf(LoomPalette.Coral, Color(0xFFE11D48))
                         } else {
-                            listOf(LoomPalette.GoldBright, LoomPalette.Aqua)
+                            listOf(Color(0xFFF9E2AA), LoomPalette.Gold, LoomPalette.Aqua)
                         },
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).height(50.dp),
                     ) {
                         Icon(
-                            imageVector = if (state.liveCallActive) Icons.Default.Stop else Icons.Default.GraphicEq,
+                            imageVector = if (state.liveCallActive) Icons.Rounded.Stop else Icons.Rounded.GraphicEq,
                             contentDescription = null,
                             tint = if (state.liveCallActive) Color.White else LoomPalette.AbyssalBg,
-                            modifier = Modifier.size(17.dp),
+                            modifier = Modifier.size(19.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(7.dp))
                         Text(
                             text = when {
                                 state.liveCallActive -> "End Call"
@@ -669,7 +663,7 @@ private fun HomeTab(
                                 state.phase == VoicePhase.SPEAKING -> "Interrupt"
                                 else -> "Quick Ask"
                             },
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (state.liveCallActive) Color.White else LoomPalette.AbyssalBg,
                         )
@@ -680,145 +674,202 @@ private fun HomeTab(
                             shape = CircleShape,
                             color = LoomPalette.Aqua.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.45f)),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onStartLiveCall() },
+                            modifier = Modifier.height(50.dp).loomPressable(onClick = onStartLiveCall),
                         ) {
-                            Text(
-                                text = "Live",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = LoomPalette.Aqua,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            ) {
+                                Icon(Icons.Rounded.PhoneInTalk, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(16.dp))
+                                Text("Live", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                            }
                         }
                     }
 
                     if (state.liveCallActive) {
                         Surface(
                             shape = CircleShape,
-                            color = if (state.liveCallMuted) LoomPalette.Coral.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
+                            color = if (state.liveCallMuted) LoomPalette.Coral.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
                             border = BorderStroke(
                                 1.dp,
-                                if (state.liveCallMuted) LoomPalette.Coral else Color.White.copy(alpha = 0.16f),
+                                if (state.liveCallMuted) LoomPalette.Coral else Color.White.copy(alpha = 0.18f),
                             ),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable { onToggleMute() },
+                            modifier = Modifier.size(50.dp).loomPressable(onClick = onToggleMute),
                         ) {
-                            Icon(
-                                imageVector = if (state.liveCallMuted) Icons.Default.MicOff else Icons.Default.Mic,
-                                contentDescription = "Mute",
-                                tint = if (state.liveCallMuted) LoomPalette.Coral else LoomPalette.TextPrimary,
-                                modifier = Modifier.padding(12.dp).size(18.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (state.liveCallMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                    contentDescription = "Mute",
+                                    tint = if (state.liveCallMuted) LoomPalette.Coral else LoomPalette.TextPrimary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Everyday Life Toolkit (Catch-Up, Speaking Coach, Snap & Explain, Memory Vault)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            listOf(
-                Triple("Catch-Up", "Unread & reply", LoomPalette.Aqua) to { showCatchUpSheet = true },
-                Triple("Speak Coach", "3-min fluency", LoomPalette.Emerald) to { showSpeakingSheet = true },
-                Triple("Snap & Read", "Plain summary", LoomPalette.GoldBright) to { showSnapSheet = true },
-                Triple("Vault", "Notes & log", Color(0xFFC084FC)) to { showMemorySheet = true },
-            ).forEach { (meta, onTap) ->
-                val (label, sub, clr) = meta
+                // Secondary subtle background service pill
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = LoomPalette.CardMatte,
-                    border = BorderStroke(1.dp, clr.copy(alpha = 0.28f)),
-                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).clickable { onTap() },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.05f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    modifier = Modifier.height(36.dp).loomPressable(
+                        onClick = { if (state.running) onStopService() else onStartBudsMode() },
+                    ),
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = clr, maxLines = 1)
-                        Text(sub, fontSize = 9.sp, color = LoomPalette.TextSecondary, maxLines = 1)
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (state.running) Icons.Rounded.PowerSettingsNew else Icons.Rounded.Headphones,
+                            contentDescription = null,
+                            tint = if (state.running) LoomPalette.Emerald else LoomPalette.TextSecondary,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (state.running) "Background Active · Stop" else "Start Earbuds Mode",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (state.running) LoomPalette.TextPrimary else LoomPalette.TextSecondary,
+                        )
                     }
                 }
             }
         }
 
-        // Scrollable Quick Studio Prompts
+        // 3. Everyday Toolkit — 2x2 Bento Grid with squircle icon wells (zero clipping!)
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            LoomSectionKicker(text = "EVERYDAY TOOLKIT")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                EverydayBentoTile(
+                    title = "Catch-Up",
+                    subtitle = "Unread & reply",
+                    icon = Icons.Rounded.MarkChatUnread,
+                    accent = LoomPalette.Aqua,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showCatchUpSheet = true },
+                )
+                EverydayBentoTile(
+                    title = "Speak Coach",
+                    subtitle = "3-min fluency",
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    accent = LoomPalette.Emerald,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showSpeakingSheet = true },
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                EverydayBentoTile(
+                    title = "Snap & Read",
+                    subtitle = "Plain summary",
+                    icon = Icons.Rounded.DocumentScanner,
+                    accent = LoomPalette.GoldBright,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showSnapSheet = true },
+                )
+                EverydayBentoTile(
+                    title = "Memory Vault",
+                    subtitle = "Notes & log",
+                    icon = Icons.Rounded.Bookmark,
+                    accent = LoomPalette.Iris,
+                    modifier = Modifier.weight(1f),
+                    onClick = { showMemorySheet = true },
+                )
+            }
+        }
+
+        // 4. Edge-to-Edge Quick Studio Prompts with tinted icons
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp),
+            contentPadding = PaddingValues(horizontal = 18.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             items(
                 listOf(
-                    "Look through camera",
-                    "Babel Fish Hindi",
-                    "Morning briefing",
-                    "Ride mode",
-                    "Play Kesariya",
-                    "Break doomscroll",
-                    "Last call summary",
-                    "Trigger fake call",
+                    Triple("Look through camera", Icons.Rounded.Visibility, LoomPalette.GoldBright),
+                    Triple("Babel Fish Hindi", Icons.Rounded.Translate, LoomPalette.Aqua),
+                    Triple("Morning briefing", Icons.Rounded.WbSunny, LoomPalette.GoldBright),
+                    Triple("Ride mode", Icons.Rounded.TwoWheeler, LoomPalette.Emerald),
+                    Triple("Play Kesariya", Icons.Rounded.MusicNote, LoomPalette.Iris),
+                    Triple("Break doomscroll", Icons.Rounded.SelfImprovement, LoomPalette.Emerald),
+                    Triple("Last call summary", Icons.Rounded.Call, LoomPalette.Aqua),
+                    Triple("Trigger fake call", Icons.Rounded.RingVolume, LoomPalette.Coral),
                 ),
-            ) { chipPrompt ->
+            ) { (chipPrompt, icon, tint) ->
                 Surface(
                     shape = CircleShape,
-                    color = LoomPalette.CardElevated,
+                    color = LoomPalette.CardGlassHigh,
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onQuickPrompt(chipPrompt) },
+                    modifier = Modifier.height(38.dp).loomPressable(onClick = { onQuickPrompt(chipPrompt) }),
                 ) {
-                    Text(
-                        text = chipPrompt,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = LoomPalette.GoldBright,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp),
+                    ) {
+                        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = chipPrompt,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = LoomPalette.TextPrimary,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
 
-        // Unified 3-Way Voice Mode Selector + Quick Controls Card
-        LoomGlassCard(contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp)) {
-            Text(
-                text = "VOICE MODE",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp,
-                color = LoomPalette.GoldMuted,
-            )
+        // 5. Cohesive Voice Mode & Quick Controls Card
+        LoomGlassCard(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier.padding(horizontal = 18.dp),
+        ) {
+            LoomSectionKicker(text = "VOICE MODE")
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(16.dp))
                     .background(Color.White.copy(alpha = 0.05f))
+                    .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(16.dp))
                     .padding(4.dp),
             ) {
                 val activePreset = settings.voiceModePreset
                 com.chevi.app.data.VoiceModePreset.entries.forEach { preset ->
                     val sel = preset == activePreset
+                    val bg by animateColorAsState(
+                        if (sel) LoomPalette.GoldBright else Color.Transparent,
+                        tween(180),
+                        label = "preset_bg_${preset.name}",
+                    )
+                    val fg by animateColorAsState(
+                        if (sel) LoomPalette.AbyssalBg else LoomPalette.TextPrimary,
+                        tween(180),
+                        label = "preset_fg_${preset.name}",
+                    )
                     Surface(
-                        shape = CircleShape,
-                        color = if (sel) LoomPalette.GoldBright else Color.Transparent,
-                        modifier = Modifier.weight(1f).clickable { onSelectVoicePreset(preset) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = bg,
+                        modifier = Modifier.weight(1f).loomPressable(onClick = { onSelectVoicePreset(preset) }),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(vertical = 7.dp),
+                            modifier = Modifier.padding(vertical = 8.dp),
                         ) {
-                            Text(
-                                text = preset.label,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (sel) LoomPalette.AbyssalBg else LoomPalette.TextPrimary,
-                            )
+                            Text(preset.label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
                             Text(
                                 text = preset.subtitle,
-                                fontSize = 9.sp,
+                                fontSize = 9.5.sp,
                                 color = if (sel) LoomPalette.AbyssalBg.copy(alpha = 0.78f) else LoomPalette.TextSecondary,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -826,63 +877,87 @@ private fun HomeTab(
             }
             HorizontalDivider(color = LoomPalette.Hairline)
             LoomToggleRow(
-                title = "Auto-Sleep Without Earbuds",
-                subtitle = "Pause wake sensors & auto-stop voice when buds disconnect (saves battery).",
+                title = "Auto-Sleep",
+                subtitle = "Pause sensors when earbuds disconnect",
                 checked = settings.autoSleepWithoutBuds,
                 onCheckedChange = onToggleAutoSleep,
             )
             HorizontalDivider(color = LoomPalette.Hairline)
             LoomToggleRow(
                 title = "Fast Mode",
-                subtitle = "Skip voice confirmations before calls or SOS alerts.",
+                subtitle = "Skip confirmations for calls & SOS",
                 checked = settings.fastMode,
                 onCheckedChange = onToggleFastMode,
             )
             HorizontalDivider(color = LoomPalette.Hairline)
             LoomToggleRow(
-                title = "Earbud Mic (Bluetooth SCO)",
-                subtitle = "Turn OFF for studio 24kHz audio using phone mic + buds speaker.",
+                title = "Earbud Mic",
+                subtitle = "Off uses phone mic for richer audio",
                 checked = settings.preferBluetoothMic,
                 onCheckedChange = onToggleBtMic,
             )
         }
 
+        // 6. Permissions Banner (full-card clickable with leading shield & chevron)
         if (!hasAllRecommendedPerms) {
             LoomGlassCard(
                 accentBorder = true,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 18.dp).loomPressable(onClick = onOpenSettings),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenSettings() },
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Permissions Setup", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = LoomPalette.GoldBright)
-                        Text("Some optional permissions are off. Review in Settings.", fontSize = 11.sp, color = LoomPalette.TextSecondary)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(LoomPalette.Gold.copy(alpha = 0.14f))
+                            .border(1.dp, LoomPalette.Gold.copy(alpha = 0.28f), RoundedCornerShape(11.dp)),
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(18.dp))
                     }
-                    Text("Open ->", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text("Finish Permissions", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = LoomPalette.GoldBright)
+                        Text("Enable optional access in Settings", fontSize = 11.5.sp, color = LoomPalette.TextSecondary)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
-        // Conversation Thread
+        // 7. Modern Conversation Thread (prefix-free asymmetric bubbles)
         if (state.chatHistory.isNotEmpty() || state.lastError.isNotBlank()) {
-            LoomGlassCard {
+            LoomGlassCard(modifier = Modifier.padding(horizontal = 18.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "Conversation (${state.activeLanguage.displayName})",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                    )
-                    OutlinedButton(onClick = onClearChat) {
-                        Text("Clear", fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Conversation", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = LoomPalette.TextPrimary)
+                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.06f)) {
+                            Text(
+                                text = state.activeLanguage.displayName,
+                                fontSize = 10.sp,
+                                color = LoomPalette.TextSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .loomPressable(onClick = onClearChat)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Clear", tint = LoomPalette.TextSecondary, modifier = Modifier.size(15.dp))
+                        Text("Clear", fontSize = 11.5.sp, color = LoomPalette.TextSecondary)
                     }
                 }
                 state.chatHistory.takeLast(8).forEach { turn ->
@@ -891,25 +966,48 @@ private fun HomeTab(
                         horizontalArrangement = if (turn.isUser) Arrangement.End else Arrangement.Start,
                     ) {
                         Surface(
-                            color = if (turn.isUser) Color(0xFF1D2538) else Color(0xFF11262B),
-                            shape = RoundedCornerShape(14.dp),
+                            color = if (turn.isUser) Color(0xFF1A2232) else Color(0xFF0F2126),
+                            shape = if (turn.isUser) {
+                                RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp)
+                            } else {
+                                RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp)
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (turn.isUser) Color.White.copy(alpha = 0.08f) else LoomPalette.Aqua.copy(alpha = 0.22f),
+                                if (turn.isUser) Color.White.copy(alpha = 0.08f) else LoomPalette.Aqua.copy(alpha = 0.24f),
                             ),
-                            modifier = Modifier.fillMaxWidth(0.92f),
+                            modifier = Modifier.widthIn(max = 282.dp),
                         ) {
-                            Text(
-                                text = (if (turn.isUser) "You: " else "Loom: ") + turn.text,
-                                modifier = Modifier.padding(11.dp),
-                                fontSize = 13.sp,
-                                color = if (turn.isUser) LoomPalette.TextPrimary else LoomPalette.Aqua,
-                            )
+                            Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (!turn.isUser) {
+                                    Text("LOOM", fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.0.sp, color = LoomPalette.Aqua)
+                                }
+                                Text(
+                                    text = turn.text,
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 19.sp,
+                                    color = LoomPalette.TextPrimary,
+                                )
+                            }
                         }
                     }
                 }
                 if (state.lastError.isNotBlank()) {
-                    Text("Notice: ${state.lastError}", fontSize = 12.sp, color = LoomPalette.Coral)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LoomPalette.Coral.copy(alpha = 0.10f),
+                        border = BorderStroke(1.dp, LoomPalette.Coral.copy(alpha = 0.32f)),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = LoomPalette.Coral, modifier = Modifier.size(16.dp))
+                            Text(state.lastError, fontSize = 12.sp, color = LoomPalette.Coral, modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
@@ -947,6 +1045,60 @@ private fun HomeTab(
 }
 
 @Composable
+private fun EverydayBentoTile(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = LoomPalette.CardGlass,
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(accent.copy(alpha = 0.30f), Color.White.copy(alpha = 0.05f))),
+        ),
+        modifier = modifier.loomPressable(onClick = onClick),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(11.dp),
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 13.dp),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp)),
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LoomPalette.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 11.sp,
+                    color = LoomPalette.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LoomToggleRow(
     title: String,
     subtitle: String,
@@ -956,22 +1108,25 @@ private fun LoomToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = LoomPalette.TextPrimary)
-            Text(subtitle, fontSize = 12.sp, color = LoomPalette.TextSecondary)
+        Column(Modifier.weight(1f).padding(end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp, color = LoomPalette.TextPrimary)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp, color = LoomPalette.TextSecondary)
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = LoomPalette.AbyssalBg,
-                checkedTrackColor = LoomPalette.Aqua,
+                checkedTrackColor = LoomPalette.GoldBright,
                 uncheckedThumbColor = LoomPalette.TextSecondary,
                 uncheckedTrackColor = LoomPalette.CardElevated,
+                uncheckedBorderColor = LoomPalette.Hairline,
             ),
         )
     }
@@ -1084,10 +1239,10 @@ private fun SettingsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+        LoomStudioHeader(eyebrow = "LOOM PREFERENCES", title = "Settings")
 
         val dndGranted = remember(resumeTick, screenEnabled, notifEnabled) {
             ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
@@ -1642,17 +1797,16 @@ private fun DiagnosticsTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Audio & Hardware", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-            OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-        }
+        LoomStudioHeader(
+            eyebrow = "EARBUDS & ROUTING",
+            title = "Audio",
+            trailing = {
+                OutlinedButton(onClick = onRefresh) { Text("Refresh", fontSize = 12.sp) }
+            },
+        )
 
         LoomGlassCard(accentBorder = audioDiag.earbudsConnected) {
             Text("Earbuds & Routing", fontWeight = FontWeight.SemiBold)
@@ -1776,10 +1930,10 @@ private fun ProfileTab(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("Profile", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
+        LoomStudioHeader(eyebrow = "PERSONALIZATION", title = "Profile")
 
         LoomGlassCard(elevated = true) {
             Text("Personal Identity", fontWeight = FontWeight.SemiBold)

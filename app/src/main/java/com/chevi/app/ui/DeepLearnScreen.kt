@@ -122,16 +122,16 @@ fun DeepLearnMasterclassScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF060E0C)),
+            .background(LoomPalette.ChalkBg),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .background(Color(0xEE050A09))
-                    .padding(horizontal = 8.dp),
+                    .heightIn(min = 54.dp)
+                    .background(LoomPalette.ChalkBgEdge)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {

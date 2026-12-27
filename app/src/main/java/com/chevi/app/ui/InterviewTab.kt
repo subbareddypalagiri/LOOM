@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BusinessCenter
 import androidx.compose.material.icons.rounded.CameraAlt
@@ -335,7 +337,7 @@ private fun InterviewHubScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 28.dp),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "iv_header") {
@@ -574,9 +576,13 @@ private fun CompanyCard(company: CompanyBlueprint, modifier: Modifier, onClick: 
     val accent = Color(company.accentHex.toInt())
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = LoomPalette.CardMatte,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.34f)),
-        modifier = modifier.height(106.dp).pressScale().clickable { onClick() },
+        color = LoomPalette.CardGlass,
+        border = BorderStroke(
+            1.dp,
+            Brush.linearGradient(listOf(accent.copy(alpha = 0.42f), Color.White.copy(alpha = 0.06f))),
+        ),
+        shadowElevation = 6.dp,
+        modifier = modifier.heightIn(min = 106.dp).loomPressable(onClick = onClick),
     ) {
         Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.padding(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -920,10 +926,10 @@ private fun InterviewRoomScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF060B10))) {
+    Column(modifier = Modifier.fillMaxSize().background(LoomPalette.AbyssalBg)) {
         // Top Header
         Row(
-            modifier = Modifier.fillMaxWidth().background(Color(0xEE080D14)).padding(horizontal = 8.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().background(LoomPalette.NavObsidian).padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -990,12 +996,20 @@ private fun InterviewRoomScreen(
                                     fontWeight = FontWeight.ExtraBold,
                                     color = if (ex.isFollowUp) LoomPalette.Coral else LoomPalette.Aqua,
                                 )
-                                Icon(
-                                    Icons.Rounded.Headphones,
-                                    contentDescription = "Speak question",
-                                    tint = LoomPalette.GoldBright,
-                                    modifier = Modifier.size(16.dp).clickable { onSpeak(ex.question) },
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color.White.copy(alpha = 0.07f),
+                                    modifier = Modifier.size(30.dp).loomPressable(onClick = { onSpeak(ex.question) }),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = "Speak question",
+                                            tint = LoomPalette.GoldBright,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
                             }
                             Text(ex.question, fontSize = 14.5.sp, lineHeight = 21.sp, color = LoomPalette.TextPrimary)
                             if (idx == state.exchanges.lastIndex && ex.userAnswer.isBlank() && ex.hint.isNotBlank()) {
@@ -1024,7 +1038,19 @@ private fun InterviewRoomScreen(
                                     Text(ex.userAnswer, fontSize = 13.5.sp, color = LoomPalette.TextPrimary)
                                 }
                                 if (ex.codeAnswer.isNotBlank()) {
-                                    Text(ex.codeAnswer, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFD1FAE5))
+                                    Text(
+                                        text = ex.codeAnswer,
+                                        fontSize = 12.sp,
+                                        lineHeight = 17.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = LoomPalette.ChalkMintAccent,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(LoomPalette.ChalkCodeBg)
+                                            .border(1.dp, LoomPalette.Hairline, RoundedCornerShape(10.dp))
+                                            .padding(10.dp),
+                                    )
                                 }
                             }
                         }
