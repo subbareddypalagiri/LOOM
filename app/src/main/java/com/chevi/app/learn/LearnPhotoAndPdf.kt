@@ -8,6 +8,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Base64
 import androidx.core.content.FileProvider
 import com.chevi.app.brain.LlmRequestContext
@@ -228,6 +231,33 @@ object LearnPdfExporter {
             appendLine(state.liveExampleCode)
             if (state.expectedOutput.isNotBlank()) appendLine("OUTPUT: ${state.expectedOutput}")
         }
+        if (state.deepLearn.detailsByIndex.isNotEmpty()) {
+            appendLine("\nDEEP LEARN MASTERCLASS — CH ${state.deepLearn.chapterNumber}: ${state.deepLearn.chapterTitle}")
+            state.deepLearn.detailsByIndex.entries.sortedBy { it.key }.forEach { (idx, d) ->
+                appendLine("\n[${state.deepLearn.chapterNumber}.${idx + 1}] ${d.title} (${d.estimatedMinutes} min)")
+                if (d.whyItMatters.isNotBlank()) appendLine("Why it matters: ${d.whyItMatters}")
+                if (d.fullExplanation.isNotBlank()) appendLine(d.fullExplanation)
+                if (d.rules.isNotEmpty()) {
+                    appendLine("Core Rules:")
+                    d.rules.forEach { appendLine("- ${it.term}: ${it.detail}") }
+                }
+                if (d.examples.isNotEmpty()) {
+                    d.examples.forEach { ex ->
+                        appendLine("Example (${ex.label}):\n${ex.code}")
+                        if (ex.output.isNotBlank()) appendLine("Output: ${ex.output}")
+                        if (ex.trace.isNotBlank()) appendLine("Trace: ${ex.trace}")
+                    }
+                }
+                if (d.commonMistakes.isNotEmpty()) {
+                    appendLine("Common Mistakes:")
+                    d.commonMistakes.forEach { appendLine("! $it") }
+                }
+                if (d.interviewQa.isNotEmpty()) {
+                    appendLine("Interview Q&A:")
+                    d.interviewQa.forEach { (q, a) -> appendLine("Q: $q\nA: $a") }
+                }
+            }
+        }
         if (state.studentNotes.isNotEmpty()) {
             appendLine("\nMY SAVED NOTES (${state.studentNotes.size}):")
             state.studentNotes.forEach { n ->
@@ -258,9 +288,9 @@ object LearnPdfExporter {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             isAntiAlias = true
         }
-        val bodyPaint = Paint().apply {
+        val bodyPaint = TextPaint().apply {
             color = Color.parseColor("#1E293B")
-            textSize = 11f
+            textSize = 10.5f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
             isAntiAlias = true
         }
@@ -270,30 +300,52 @@ object LearnPdfExporter {
             isAntiAlias = true
         }
 
-        val wrappedLines = wrapLines(bodyText, bodyPaint, maxTextWidth)
+        // StaticLayout handles complex Telugu ligatures AND long unspaced code tokens without clipping off A4.
+        val fullLayout = StaticLayout.Builder
+            .obtain(bodyText, 0, bodyText.length, bodyPaint, maxTextWidth.toInt())
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(2.5f, 1.0f)
+            .setIncludePad(false)
+            .build()
+
+        val totalLines = fullLayout.lineCount
         var lineIdx = 0
         var pageNum = 1
-        while (lineIdx < wrappedLines.size || pageNum == 1) {
+        while (lineIdx < totalLines || pageNum == 1) {
             val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create()
             val page = doc.startPage(pageInfo)
             val canvas: Canvas = page.canvas
-            var y = margin + 12f
-            if (pageNum == 1) {
+            val topY = if (pageNum == 1) {
+                var y = margin + 12f
                 canvas.drawText(title.take(54), margin, y, titlePaint)
                 y += 10f
                 val linePaint = Paint().apply { color = Color.parseColor("#0D9488"); strokeWidth = 2f }
                 canvas.drawLine(margin, y, pageWidth - margin, y, linePaint)
-                y += 22f
+                y + 14f
+            } else {
+                margin
             }
-            while (lineIdx < wrappedLines.size && y < pageHeight - margin - 24f) {
-                canvas.drawText(wrappedLines[lineIdx], margin, y, bodyPaint)
-                y += 15.5f
-                lineIdx++
+            val availHeight = (pageHeight - margin - 26f - topY).coerceAtLeast(100f)
+            val startLineTop = if (lineIdx < totalLines) fullLayout.getLineTop(lineIdx) else 0
+            var endLine = lineIdx
+            while (endLine < totalLines && (fullLayout.getLineBottom(endLine) - startLineTop) <= availHeight) {
+                endLine++
+            }
+            if (endLine == lineIdx && lineIdx < totalLines) endLine++
+
+            if (endLine > lineIdx) {
+                canvas.save()
+                val clipBottom = topY + (fullLayout.getLineBottom(endLine - 1) - startLineTop)
+                canvas.clipRect(margin, topY, pageWidth - margin, clipBottom.coerceAtMost(pageHeight - margin - 24f))
+                canvas.translate(margin, topY - startLineTop)
+                fullLayout.draw(canvas)
+                canvas.restore()
             }
             canvas.drawText("Generated by Loom · Page $pageNum", margin, pageHeight - 20f, footerPaint)
             doc.finishPage(page)
+            lineIdx = endLine
             pageNum++
-            if (lineIdx >= wrappedLines.size) break
+            if (lineIdx >= totalLines) break
         }
         FileOutputStream(outFile).use { doc.writeTo(it) }
         doc.close()

@@ -39,6 +39,11 @@ class LiveSpeechGate(
     @Volatile
     private var aiPlayingUntilMs = 0L
 
+    fun markAiAudioQueued(chunkDurationMs: Long, nowMs: Long = System.currentTimeMillis()) {
+        val base = max(aiPlayingUntilMs, nowMs)
+        aiPlayingUntilMs = base + chunkDurationMs + if (aiPlayingUntilMs <= nowMs) echoTailMs else 0L
+    }
+
     fun markAiAudioPlayed(nowMs: Long = System.currentTimeMillis()) {
         aiPlayingUntilMs = max(aiPlayingUntilMs, nowMs + echoTailMs)
     }
@@ -143,11 +148,11 @@ class LiveAudioEngine {
         if (pcm24k.isEmpty()) return
         // Duration in ms for 24kHz mono PCM16 (48 bytes/ms), capped safely per chunk.
         val chunkDurationMs = (pcm24k.size / 48L).coerceIn(40L, 1200L)
-        speechGate.markAiAudioPlayed(System.currentTimeMillis() + chunkDurationMs)
-        synchronized(trackLock) {
-            val track = audioTrack ?: return
+        speechGate.markAiAudioQueued(chunkDurationMs)
+        val track = synchronized(trackLock) { audioTrack } ?: return
+        runCatching {
             if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                runCatching { track.play() }
+                track.play()
             }
             track.write(pcm24k, 0, pcm24k.size)
         }
@@ -178,6 +183,7 @@ class LiveAudioEngine {
     fun startCapture(
         scope: CoroutineScope,
         useVoiceCommSource: Boolean,
+        usingHeadsetHint: Boolean = useVoiceCommSource,
         onPcmChunk16k: (ByteArray) -> Unit,
         onRms: (Float) -> Unit,
         onError: (String) -> Unit,
@@ -231,6 +237,8 @@ class LiveAudioEngine {
 
                     if (muted) {
                         onRms(-2f)
+                        // Keep streaming silence so server-side VAD never stalls waiting on an open turn.
+                        onPcmChunk16k(if (read == silenceFrame.size) silenceFrame else ByteArray(read))
                         continue
                     }
 
@@ -239,7 +247,7 @@ class LiveAudioEngine {
                     val transmitVoice = speechGate.shouldTransmitPcm(
                         rms = rms,
                         nowMs = nowMs,
-                        usingHeadset = useVoiceCommSource,
+                        usingHeadset = usingHeadsetHint,
                     )
                     val rmsDb = if (transmitVoice) {
                         (20.0 * log10(max(1.0, rms) / 300.0)).toFloat().coerceIn(-2f, 12f)

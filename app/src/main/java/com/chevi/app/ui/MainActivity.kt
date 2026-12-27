@@ -188,6 +188,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
     val hasCallPerms = remember(resumeTick) {
         hasPermission(ctx, Manifest.permission.CALL_PHONE) &&
             hasPermission(ctx, Manifest.permission.READ_CONTACTS) &&
+            hasPermission(ctx, Manifest.permission.READ_PHONE_STATE) &&
             hasPermission(ctx, Manifest.permission.ANSWER_PHONE_CALLS)
     }
 
@@ -412,6 +413,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         notifEnabled = notifEnabledNow,
                         screenEnabled = screenEnabledNow,
                         overlayEnabled = overlayEnabledNow,
+                        resumeTick = resumeTick,
                         onRequestCoreVoicePerms = { runWithVoicePermissions {} },
                         onRequestCameraPerm = { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                         onRequestCallPerms = {
@@ -451,6 +453,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                     5 -> InterviewTab(
                         liveCallActive = serviceState.liveCallActive,
                         onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                        onSendLiveInstruction = { instruction -> BudsService.sendLiveInstruction(ctx, instruction) },
                         onSpeakQuestion = { q -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, "Read this interview question clearly in a calm interviewer tone without answering it: $q") } },
                         onJumpToLearnTopic = { hit ->
                             val learnStore = com.chevi.app.learn.LearnStore.get(ctx)
@@ -877,6 +880,7 @@ private fun SettingsTab(
     notifEnabled: Boolean,
     screenEnabled: Boolean,
     overlayEnabled: Boolean,
+    resumeTick: Int,
     onRequestCoreVoicePerms: () -> Unit,
     onRequestCameraPerm: () -> Unit,
     onRequestCallPerms: () -> Unit,
@@ -970,10 +974,10 @@ private fun SettingsTab(
     ) {
         Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
 
-        val dndGranted = remember(screenEnabled, notifEnabled) {
+        val dndGranted = remember(resumeTick, screenEnabled, notifEnabled) {
             ctx.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
         }
-        val batteryUnrestricted = remember(screenEnabled, notifEnabled, overlayEnabled) {
+        val batteryUnrestricted = remember(resumeTick, screenEnabled, notifEnabled, overlayEnabled) {
             runCatching { ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName) }
                 .getOrDefault(false)
         }

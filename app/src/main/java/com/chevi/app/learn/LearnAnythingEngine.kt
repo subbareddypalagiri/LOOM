@@ -1702,9 +1702,20 @@ class LearnStore private constructor(context: Context) {
                 chapters = mergedChapters,
                 currentChapterNumber = activeNum,
                 lessonTitle = if (sameCourse) cur.lessonTitle else "",
+                analogy = if (sameCourse) cur.analogy else "",
                 boardPoints = if (sameCourse) cur.boardPoints else emptyList(),
                 liveExampleCode = if (sameCourse) cur.liveExampleCode else "",
                 exampleWalkthrough = if (sameCourse) cur.exampleWalkthrough else "",
+                expectedOutput = if (sameCourse) cur.expectedOutput else "",
+                practiceQuestion = if (sameCourse) cur.practiceQuestion else "",
+                mainSketch = if (sameCourse) cur.mainSketch else ChalkSketchSpec(),
+                deepSteps = if (sameCourse) cur.deepSteps else emptyList(),
+                activeDeepStepIndex = if (sameCourse) cur.activeDeepStepIndex else 0,
+                quizQuestions = if (sameCourse) cur.quizQuestions else emptyList(),
+                quizCurrentIndex = if (sameCourse) cur.quizCurrentIndex else 0,
+                quizSelectedAnswers = if (sameCourse) cur.quizSelectedAnswers else emptyMap(),
+                isQuizOpen = false,
+                deepLearn = if (sameCourse) cur.deepLearn else DeepLearnChapterState(),
                 diagramTitle = if (sameCourse) cur.diagramTitle else "",
                 diagramFlow = if (sameCourse) cur.diagramFlow else "",
                 diagramImagePath = if (sameCourse) cur.diagramImagePath else "",
@@ -2064,7 +2075,7 @@ class LearnStore private constructor(context: Context) {
         val subs = MasterDeepLearnCatalog.buildSubModules(course, ch, cur.completedDeepSubKeys)
         val cachedDetails = mutableMapOf<Int, DeepLearnDetail>()
         subs.forEach { sub ->
-            loadCachedDeepDetail(course, ch.number, sub.index, lang)?.let { cachedDetails[sub.index] = it }
+            loadCachedDeepDetail(course, ch.number, sub.index, lang, ch.title, sub)?.let { cachedDetails[sub.index] = it }
         }
         val startIndex = initialSubIndex?.coerceIn(0, (subs.size - 1).coerceAtLeast(0))
             ?: subs.firstOrNull { !it.completed }?.index
@@ -2123,8 +2134,11 @@ class LearnStore private constructor(context: Context) {
             subIndex
         }
         val allSubsDone = updatedSubs.isNotEmpty() && updatedSubs.all { it.completed }
+        val alreadyDone = key in st.completedDeepSubKeys
         val completedMins = updatedSubs.firstOrNull { it.index == subIndex }?.estimatedMinutes ?: 6
-        LearnRevisionStore.get(appContext).recordStudyActivity(minutes = completedMins)
+        if (!alreadyDone) {
+            LearnRevisionStore.get(appContext).recordStudyActivity(minutes = completedMins)
+        }
         updateAndSave { cur ->
             val updatedChapters = if (allSubsDone) {
                 cur.chapters.map { if (it.number == dl.chapterNumber) it.copy(completed = true) else it }
@@ -2202,7 +2216,7 @@ class LearnStore private constructor(context: Context) {
             saveCachedDeepDetail(course, dl.chapterNumber, sub.index, lang, detail)
 
             updateLiveOnly { st ->
-                if (st.deepLearn.chapterNumber != chapterNumber) st
+                if (st.deepLearn.chapterNumber != chapterNumber || !st.courseTitle.equals(course, ignoreCase = true)) st
                 else st.copy(
                     deepLearn = st.deepLearn.copy(
                         detailsByIndex = st.deepLearn.detailsByIndex + (subIndex to detail),
@@ -2277,13 +2291,19 @@ class LearnStore private constructor(context: Context) {
         }
     }
 
-    private fun loadCachedDeepDetail(course: String, chapterNum: Int, subIndex: Int, language: String): DeepLearnDetail? {
+    private fun loadCachedDeepDetail(
+        course: String,
+        chapterNum: Int,
+        subIndex: Int,
+        language: String,
+        chapterTitle: String = "Chapter $chapterNum",
+        sub: DeepLearnSubModule = DeepLearnSubModule(subIndex, "", 8, ""),
+    ): DeepLearnDetail? {
         val file = deepCacheFile(course, chapterNum, subIndex, language)
         if (!file.exists()) return null
         return runCatching {
             val raw = file.readText()
-            val sub = DeepLearnSubModule(subIndex, "", 8, "")
-            LearnAnythingParser.parseDeepLearnDetail(raw, sub, course, "Chapter $chapterNum")
+            LearnAnythingParser.parseDeepLearnDetail(raw, sub, course, chapterTitle)
         }.getOrNull()
     }
 
@@ -2349,12 +2369,12 @@ class LearnStore private constructor(context: Context) {
             }.onSuccess { (localPath, imageUrl, info) ->
                 val hasImg = localPath.isNotBlank() || imageUrl.isNotBlank()
                 updateAndSave { cur ->
-                    if (reqSeq != activeDiagramRequestSeq) cur
+                    if (reqSeq != activeDiagramRequestSeq || cur.currentChapterNumber != expectedChapter) cur
                     else cur.copy(
                         isFetchingDiagram = false,
                         diagramStatus = if (hasImg) "ready" else "not_found",
-                        diagramImagePath = localPath.ifBlank { cur.diagramImagePath },
-                        diagramImageUrl = imageUrl.ifBlank { cur.diagramImageUrl },
+                        diagramImagePath = if (hasImg) localPath else "",
+                        diagramImageUrl = if (hasImg) imageUrl else "",
                         diagramCaption = info?.caption?.takeIf { it.isNotBlank() } ?: cur.diagramCaption,
                         internetSummary = info?.summary?.takeIf { it.isNotBlank() } ?: cur.internetSummary,
                         updatedAtMs = System.currentTimeMillis(),
@@ -2500,6 +2520,7 @@ class LearnStore private constructor(context: Context) {
     fun clearCourse() {
         ++activeDiagramRequestSeq
         lessonTurnActive = false
+        runCatching { LearnAudioPlayer.get(appContext).stop() }
         updateAndSave { cur ->
             LearnBoardState(
                 preferredLanguage = cur.preferredLanguage,

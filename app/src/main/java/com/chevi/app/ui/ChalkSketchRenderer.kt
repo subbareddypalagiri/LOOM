@@ -55,6 +55,8 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
+private val POINTER_TOKEN_REGEX = Regex("""\b(mid|l|r|left|right|low|high|ptr|head|tail|top)\b""")
+
 /**
  * Genuine hand-drawn chalk style Blackboard Visual Sketch renderer.
  * Draws Memory Stack/Heap pointer curves, 2D Decision Diamonds & Branching Flowcharts,
@@ -526,7 +528,9 @@ private fun ArrayTraceChalkSketch(
         // Index + Pointer indicators pointing UP to cells
         Row(modifier = Modifier.fillMaxWidth()) {
             cells.forEachIndexed { idx, cell ->
-                val isPointer = cell.active || idx == focusedIdx || "mid" in cell.detail.lowercase() || "L" in cell.detail || "R" in cell.detail
+                val detailLow = cell.detail.lowercase()
+                val isPointer = cell.active || idx == focusedIdx ||
+                    POINTER_TOKEN_REGEX.containsMatchIn(detailLow)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(1f),
@@ -714,7 +718,18 @@ private fun GraphNodesChalkSketch(
                 }
             }
             if (nodes.size > 3) {
-                Spacer(Modifier.height(8.dp))
+                Canvas(modifier = Modifier.fillMaxWidth().height(26.dp)) {
+                    val extras = nodes.size - 3
+                    for (i in 0 until extras) {
+                        val startX = if (i < extras / 2.0) size.width * 0.25f else size.width * 0.75f
+                        val endX = size.width * ((i + 0.5f) / extras.toFloat())
+                        drawCurvedChalkArrow(
+                            Offset(startX, 2.dp.toPx()),
+                            Offset(endX, size.height - 2.dp.toPx()),
+                            LoomPalette.ChalkMintAccent,
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     nodes.drop(3).forEachIndexed { extraIdx, node ->
                         val orig = extraIdx + 3

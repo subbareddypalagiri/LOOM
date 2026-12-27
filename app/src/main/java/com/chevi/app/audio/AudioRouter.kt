@@ -140,9 +140,11 @@ class AudioRouter(context: Context) {
      */
     fun endVoiceInputAndRestoreMedia() {
         try {
+            var hadCommRoute = false
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && commDeviceSet) {
                 audioManager.clearCommunicationDevice()
                 commDeviceSet = false
+                hadCommRoute = true
                 CheviLogger.i("AudioRouter", "Cleared communication device; restored A2DP media route")
             }
             if (scoStarted) {
@@ -151,9 +153,11 @@ class AudioRouter(context: Context) {
                 @Suppress("DEPRECATION")
                 audioManager.isBluetoothScoOn = false
                 scoStarted = false
+                hadCommRoute = true
                 CheviLogger.i("AudioRouter", "Stopped legacy Bluetooth SCO; restored A2DP media route")
             }
-            if (audioManager.mode != AudioManager.MODE_NORMAL) {
+            // Only restore MODE_NORMAL if WE owned the comm route, so active phone/WhatsApp calls aren't disrupted.
+            if (hadCommRoute && audioManager.mode != AudioManager.MODE_NORMAL) {
                 audioManager.mode = AudioManager.MODE_NORMAL
             }
         } catch (e: Exception) {

@@ -226,6 +226,14 @@ fun AudioLectureMiniBar(
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val accent = if (audioState.isNeural) LoomPalette.Emerald else LoomPalette.GoldBright
+                if (audioState.totalChunks > 0) {
+                    LinearProgressIndicator(
+                        progress = { (audioState.chunkIndex.toFloat() / audioState.totalChunks.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().height(2.5.dp).clip(CircleShape),
+                        color = accent,
+                        trackColor = Color.White.copy(alpha = 0.08f),
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -246,6 +254,14 @@ fun AudioLectureMiniBar(
                             color = LoomPalette.ChalkText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (audioState.totalChunks > 1) {
+                        Text(
+                            text = "${audioState.chunkIndex}/${audioState.totalChunks}",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LoomPalette.TextSecondary,
                         )
                     }
                     Surface(

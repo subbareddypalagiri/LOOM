@@ -244,7 +244,7 @@ object InterviewParsers {
     )
 
     private val METRIC_REGEX = Regex(
-        """\b(\d+(?:\.\d+)?\s*(?:%|ms|s|x|k|m|b|qps|rps|tps|gb|mb|tb|users?|requests?|req/s|latenc|throughput|p95|p99|uptime))\b""",
+        """\b(\d+(?:\.\d+)?\s*(?:%|ms|s|x|k|m|b|qps|rps|tps|gb|mb|tb|users?|requests?|req/s|latenc[a-z]*|throughput|p95|p99|uptime))\b|\blatency\b""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -682,8 +682,10 @@ object InterviewParsers {
                     TOPIC_SYNONYMS[tok]?.let { add(it) }
                 }
                 val joined = cleaned.joinToString(" ")
+                val joinedTokens = cleaned.toSet()
                 TOPIC_SYNONYMS.forEach { (k, v) ->
-                    if (k in joined) add(v)
+                    val hit = if (k.contains(" ")) joined.contains(k) else k in joinedTokens
+                    if (hit) add(v)
                 }
                 cleaned.sortedByDescending { it.length }.take(2).forEach { add(it) }
             }
@@ -741,8 +743,9 @@ object InterviewParsers {
                 appendLine("\nQ${idx + 1} [${ex.roundLabel} · ${ex.topicTag}]: ${ex.question}")
                 if (ex.userAnswer.isNotBlank()) appendLine("Answer: ${ex.userAnswer}")
                 if (ex.codeAnswer.isNotBlank()) appendLine("Code:\n${ex.codeAnswer}")
-                if (ex.scoreOutOf10 != null) appendLine("Score: ${ex.scoreOutOf10}/10 — ${ex.nailed}")
+                if (ex.scoreOutOf10 != null) appendLine("Score: ${ex.scoreOutOf10}/10${if (ex.usedHint) " (used hint)" else ""} — ${ex.nailed}")
                 if (ex.missing.isNotBlank()) appendLine("Missing: ${ex.missing}")
+                if (ex.idealAnswer.isNotBlank()) appendLine("Ideal: ${ex.idealAnswer}")
             }
         }
     }
@@ -1634,6 +1637,10 @@ class InterviewStore private constructor(context: Context) {
         appendLine("Target Topic: $defaultTopic")
 
         if (company != null) {
+            val roundSpec = company.rounds.getOrNull((roundNumber - 1) % company.rounds.size.coerceAtLeast(1))
+            if (roundSpec != null) {
+                appendLine("Round Blueprint: ${roundSpec.focusType} · ${roundSpec.durationMinutes} min — ${roundSpec.description}")
+            }
             appendLine("\nCOMPANY TOPIC WEIGHTS:")
             company.topicWeights.forEach { tw ->
                 appendLine("- ${tw.topic}: ${tw.weightPercent}%")
@@ -1903,6 +1910,7 @@ class InterviewStore private constructor(context: Context) {
                             .put("question", ex.question)
                             .put("user_answer", ex.userAnswer)
                             .put("code_answer", ex.codeAnswer)
+                            .put("used_hint", ex.usedHint)
                             .put("score", ex.scoreOutOf10 ?: -1)
                             .put("nailed", ex.nailed)
                             .put("missing", ex.missing)
@@ -1968,6 +1976,7 @@ class InterviewStore private constructor(context: Context) {
                         question = eo.optString("question", ""),
                         userAnswer = eo.optString("user_answer", ""),
                         codeAnswer = eo.optString("code_answer", ""),
+                        usedHint = eo.optBoolean("used_hint", false),
                         scoreOutOf10 = sc,
                         nailed = eo.optString("nailed", ""),
                         missing = eo.optString("missing", ""),

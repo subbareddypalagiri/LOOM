@@ -760,5 +760,15 @@ class Phase3UnitTests {
         assertTrue(teFile.contains("telugu"))
         assertTrue(enFile.contains("english"))
         assertFalse(teFile == enFile)
+
+        // Confirmation safety: negated affirmatives MUST NOT approve
+        assertTrue(com.chevi.app.service.BudsService.shouldApproveConfirmation("yes, go ahead"))
+        assertFalse(com.chevi.app.service.BudsService.shouldApproveConfirmation("yes, don't call"))
+        assertFalse(com.chevi.app.service.BudsService.shouldApproveConfirmation("ok not now"))
+        assertFalse(com.chevi.app.service.BudsService.shouldApproveConfirmation("no cancel"))
+
+        // Wake phrase punctuation & whitespace collapse
+        assertEquals("hey loom" to "open youtube", com.chevi.app.trigger.WakeAndShakeEngine.parseWakePhraseCommand("Hey, Loom! Open YouTube"))
+        assertEquals("ok loom" to null, com.chevi.app.trigger.WakeAndShakeEngine.parseWakePhraseCommand("OK,   Loom!"))
     }
 }

@@ -458,7 +458,7 @@ class BudsService : Service() {
         }
 
         // Tap while Chevi is speaking or thinking -> interrupt immediately and listen again.
-        if (currentPhase == VoicePhase.SPEAKING || currentPhase == VoicePhase.THINKING || speechOutput.isSpeaking.value) {
+        if (currentPhase == VoicePhase.SPEAKING || currentPhase == VoicePhase.THINKING || speechOutput.isSpeaking.value || neuralSpeechJob?.isActive == true) {
             CheviLogger.i("BudsService", "Interrupting current response to listen again")
             cancelActiveTurn()
         }
@@ -588,6 +588,7 @@ class BudsService : Service() {
                             liveAudioEngine.startCapture(
                                 scope = serviceScope,
                                 useVoiceCommSource = btRouted,
+                                usingHeadsetHint = btRouted || audioRouter.isEarbudsConnected(),
                                 onPcmChunk16k = { pcm ->
                                     if (isGenerationCurrent(myGen, liveSessionGeneration)) {
                                         geminiLiveClient.sendPcm16k(pcm)
@@ -727,6 +728,8 @@ class BudsService : Service() {
     private fun stopLiveCall(error: String? = null) {
         pendingReconnectJob?.cancel()
         pendingReconnectJob = null
+        activeTurnJob?.cancel()
+        activeTurnJob = null
         liveSessionGeneration++
         com.chevi.app.learn.LearnStore.get(this).finalizeLiveTranscript(interrupted = true)
         geminiLiveClient.close()
@@ -1096,7 +1099,7 @@ class BudsService : Service() {
                 val pending = pendingConfirmation
                 val outcome = if (pending != null) {
                     pendingConfirmation = null
-                    val approved = isAffirmative(userText)
+                    val approved = isAffirmative(userText) && !isNegative(userText)
                     val denied = isNegative(userText)
                     if (!approved && !denied) {
                         // User pivoted to a brand new request instead of answering yes/no.
@@ -1302,7 +1305,7 @@ class BudsService : Service() {
                 serviceScope.launch {
                     // Wait for all queued 24kHz chunks to finish writing on playbackDispatcher before closing AudioTrack.
                     withContext(playbackDispatcher) { }
-                    delay(280L)
+                    delay(420L)
                     if (isGenerationCurrent(speechGen, neuralSpeechGeneration) && !_uiState.value.liveCallActive) {
                         liveAudioEngine.stopPlayback()
                     }
@@ -1505,19 +1508,9 @@ class BudsService : Service() {
         CheviLanguage.ENGLISH -> "I didn't catch that. Try again."
     }
 
-    private fun isAffirmative(text: String): Boolean {
-        val tokens = text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.toSet()
-        return tokens.any {
-            it in setOf("yes", "yeah", "yep", "ok", "okay", "sure", "call", "go", "avunu", "cheyyi", "haan", "ha", "karo", "theek")
-        }
-    }
+    private fun isAffirmative(text: String): Boolean = Companion.isAffirmativeConfirmation(text)
 
-    private fun isNegative(text: String): Boolean {
-        val tokens = text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.toSet()
-        return tokens.any {
-            it in setOf("no", "nope", "cancel", "stop", "dont", "don't", "vaddu", "ledu", "nahi", "mat", "ruk")
-        }
-    }
+    private fun isNegative(text: String): Boolean = Companion.isNegativeConfirmation(text)
 
     private fun isLiveStopPhrase(text: String): Boolean {
         val norm = text.lowercase(Locale.ROOT).trim()
@@ -1605,13 +1598,33 @@ class BudsService : Service() {
             startInternal(context, ACTION_START_LIVE_CALL, "live_call_btn")
         }
 
+        fun isAffirmativeConfirmation(text: String): Boolean {
+            val normalized = text.lowercase(Locale.ROOT).replace("'", "")
+            val tokens = normalized.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.toSet()
+            return tokens.any {
+                it in setOf("yes", "yeah", "yep", "ok", "okay", "sure", "call", "go", "avunu", "cheyyi", "haan", "ha", "karo", "theek")
+            }
+        }
+
+        fun isNegativeConfirmation(text: String): Boolean {
+            val normalized = text.lowercase(Locale.ROOT).replace("'", "")
+            val tokens = normalized.split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }.toSet()
+            return tokens.any {
+                it in setOf("no", "nope", "not", "never", "cancel", "stop", "dont", "vaddu", "ledu", "nahi", "mat", "ruk")
+            }
+        }
+
+        fun shouldApproveConfirmation(text: String): Boolean =
+            isAffirmativeConfirmation(text) && !isNegativeConfirmation(text)
+
         fun sendTextPrompt(context: Context, text: String) {
             val intent = Intent(context, BudsService::class.java)
                 .setAction(ACTION_TEXT_PROMPT)
                 .putExtra(EXTRA_TEXT, text)
             try {
                 ContextCompat.startForegroundService(context, intent)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                CheviLogger.w("BudsService", "sendTextPrompt failed to launch service", e)
             }
         }
 

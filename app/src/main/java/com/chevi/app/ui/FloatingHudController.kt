@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -20,6 +21,13 @@ import com.chevi.app.data.SettingsStore
 import com.chevi.app.diagnostics.CheviLogger
 import com.chevi.app.phone.LoomAccessibilityService
 import com.chevi.app.service.BudsService
+import com.chevi.app.service.VoicePhase
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -31,10 +39,14 @@ class FloatingHudController(private val context: Context) {
     private val appCtx = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val windowManager = appCtx.getSystemService(WindowManager::class.java)
+    private val prefs = appCtx.getSharedPreferences("loom_hud_prefs", Context.MODE_PRIVATE)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var stateJob: Job? = null
 
     private var rootView: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var expanded = false
+    private var dotViewRef: View? = null
     private var pillLabel: TextView? = null
     private var actionRow: LinearLayout? = null
     private var notesChip: TextView? = null
@@ -66,6 +78,7 @@ class FloatingHudController(private val context: Context) {
                         setColor(Color.parseColor("#38E5C0"))
                     }
                 }
+                dotViewRef = dotView
 
                 val titleTv = TextView(appCtx).apply {
                     text = "Loom"
@@ -121,14 +134,15 @@ class FloatingHudController(private val context: Context) {
                     PixelFormat.TRANSLUCENT,
                 ).apply {
                     gravity = Gravity.TOP or Gravity.START
-                    x = dp(14)
-                    y = dp(180)
+                    x = prefs.getInt("hud_x", dp(14))
+                    y = prefs.getInt("hud_y", dp(180))
                 }
 
                 attachDragAndClick(container, lp)
                 windowManager.addView(container, lp)
                 rootView = container
                 params = lp
+                observeServiceState()
                 CheviLogger.i("FloatingHud", "Floating AI HUD attached")
             } catch (e: Exception) {
                 CheviLogger.w("FloatingHud", "Failed attaching Floating AI HUD", e)
@@ -138,14 +152,37 @@ class FloatingHudController(private val context: Context) {
 
     fun hide() {
         mainHandler.post {
+            stateJob?.cancel()
+            stateJob = null
             val view = rootView ?: return@post
             runCatching { windowManager.removeView(view) }
             rootView = null
             params = null
+            dotViewRef = null
             pillLabel = null
             actionRow = null
             notesChip = null
             expanded = false
+        }
+    }
+
+    private fun observeServiceState() {
+        stateJob?.cancel()
+        stateJob = scope.launch {
+            BudsService.uiState.collectLatest { st ->
+                val (dotHex, label) = when {
+                    st.liveCallActive && st.liveCallMuted -> "#64748B" to "Muted"
+                    st.liveCallActive -> "#10B981" to "Live"
+                    st.phase == VoicePhase.LISTENING -> "#10B981" to "Listening"
+                    st.phase == VoicePhase.THINKING -> "#F5D06F" to "Thinking"
+                    st.phase == VoicePhase.SPEAKING -> "#38E5C0" to "Speaking"
+                    st.phase == VoicePhase.CONFIRMING -> "#F59E0B" to "Confirm?"
+                    st.lastError.isNotBlank() -> "#FB7185" to "Loom !"
+                    else -> "#38E5C0" to "Loom"
+                }
+                (dotViewRef?.background as? GradientDrawable)?.setColor(Color.parseColor(dotHex))
+                if (!expanded) pillLabel?.text = label
+            }
         }
     }
 
@@ -202,6 +239,7 @@ class FloatingHudController(private val context: Context) {
     }
 
     private fun attachDragAndClick(view: View, lp: WindowManager.LayoutParams) {
+        val touchSlop = ViewConfiguration.get(appCtx).scaledTouchSlop.coerceAtLeast(10)
         var initX = 0
         var initY = 0
         var downRawX = 0f
@@ -209,6 +247,9 @@ class FloatingHudController(private val context: Context) {
         var moved = false
 
         view.setOnTouchListener { _, ev ->
+            val dm = appCtx.resources.displayMetrics
+            val maxW = (dm.widthPixels - view.width.coerceAtLeast(dp(64))).coerceAtLeast(0)
+            val maxH = (dm.heightPixels - view.height.coerceAtLeast(dp(44))).coerceAtLeast(dp(80))
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     initX = lp.x
@@ -221,16 +262,24 @@ class FloatingHudController(private val context: Context) {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downRawX).toInt()
                     val dy = (ev.rawY - downRawY).toInt()
-                    if (abs(dx) > 10 || abs(dy) > 10) {
+                    if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
                         moved = true
-                        lp.x = initX + dx
-                        lp.y = initY + dy
+                        lp.x = (initX + dx).coerceIn(dp(6), maxW)
+                        lp.y = (initY + dy).coerceIn(dp(42), maxH)
                         runCatching { windowManager.updateViewLayout(view, lp) }
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) toggleExpanded()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!moved && ev.action == MotionEvent.ACTION_UP) {
+                        toggleExpanded()
+                    } else if (moved) {
+                        // Magnetic edge-snap left or right + persist coordinates
+                        val snapX = if (lp.x + view.width / 2 < dm.widthPixels / 2) dp(10) else (dm.widthPixels - view.width - dp(10)).coerceAtLeast(dp(10))
+                        lp.x = snapX
+                        runCatching { windowManager.updateViewLayout(view, lp) }
+                        prefs.edit().putInt("hud_x", lp.x).putInt("hud_y", lp.y).apply()
+                    }
                     true
                 }
                 else -> false

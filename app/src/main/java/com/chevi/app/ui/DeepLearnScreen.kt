@@ -170,10 +170,13 @@ fun DeepLearnMasterclassScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
+                    val activeCourse = state.courseTitle.ifBlank { deepLearn.chapterTitle }
                     val isThisChapterPlaying = audioState.isPlaying &&
+                        audioState.courseTitle.equals(activeCourse, ignoreCase = true) &&
                         audioState.chapterNumber == deepLearn.chapterNumber &&
                         !audioState.isPaused
                     val isThisChapterPaused = audioState.isPlaying &&
+                        audioState.courseTitle.equals(activeCourse, ignoreCase = true) &&
                         audioState.chapterNumber == deepLearn.chapterNumber &&
                         audioState.isPaused
                     val listenAccent = if (isThisChapterPlaying) LoomPalette.GoldBright else LoomPalette.Emerald

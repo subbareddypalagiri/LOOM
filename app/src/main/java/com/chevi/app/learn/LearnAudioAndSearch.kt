@@ -2,6 +2,9 @@ package com.chevi.app.learn
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -166,6 +169,8 @@ data class AudioLectureState(
 class LearnAudioPlayer private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val settingsStore = SettingsStore.get(appContext)
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private var focusRequest: AudioFocusRequest? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val playbackDispatcher = Executors.newSingleThreadExecutor { r ->
         Thread(r, "LoomLectureAudio").apply { isDaemon = true }
@@ -215,6 +220,54 @@ class LearnAudioPlayer private constructor(context: Context) {
 
     private val _state = MutableStateFlow(AudioLectureState())
     val state: StateFlow<AudioLectureState> = _state.asStateFlow()
+
+    private fun requestLectureAudioFocus() {
+        runCatching {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                focusRequest = req
+                audioManager?.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            }
+        }
+    }
+
+    private fun abandonLectureAudioFocus() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+                focusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(null)
+            }
+        }
+    }
+
+    private fun loadDetailFromMemoryOrDisk(sub: DeepLearnSubModule): DeepLearnDetail? {
+        detailProviderRef?.invoke(sub.index)?.let { return it }
+        val fileName = LearnStore.buildDeepCacheFileName(playlistCourse, playlistChapter, sub.index, preferredLang)
+        val file = java.io.File(java.io.File(appContext.filesDir, "learn_deep_cache"), fileName)
+        if (!file.exists()) return null
+        return runCatching {
+            LearnAnythingParser.parseDeepLearnDetail(file.readText(), sub, playlistCourse, playlistChapterTitle)
+        }.getOrNull()
+    }
+
+    fun retryCurrentLecture() {
+        if (playlist.isEmpty()) return
+        cancelActivePlayback(keepSocket = false)
+        loadSubChunksAndPlay(currentSubPos.coerceIn(0, playlist.lastIndex), resetChunk = false)
+    }
 
     private fun canUseNeural(settings: CheviSettings = settingsStore.current()): Boolean =
         settings.provider == LlmProvider.GEMINI_DIRECT && settings.debugApiKey.replace(Regex("\\s+"), "").isNotBlank()
@@ -278,9 +331,10 @@ class LearnAudioPlayer private constructor(context: Context) {
 
     private fun loadSubChunksAndPlay(subPos: Int, resetChunk: Boolean = true) {
         val sub = playlist.getOrNull(subPos) ?: return
-        val detail = detailProviderRef?.invoke(sub.index)
+        val detail = loadDetailFromMemoryOrDisk(sub)
         val settings = settingsStore.current()
         val neural = canUseNeural(settings)
+        requestLectureAudioFocus()
         val text = buildLectureScript(playlistCourse, playlistChapter, playlistChapterTitle, sub, detail)
         val chunkLimit = if (neural) NEURAL_CHUNK_MAX_CHARS else FALLBACK_CHUNK_MAX_CHARS
         queue = splitIntoChunks(text, maxChars = chunkLimit)
@@ -342,7 +396,7 @@ class LearnAudioPlayer private constructor(context: Context) {
                     if (_state.value.autoAdvance && currentSubPos + 1 < playlist.size) {
                         currentSubPos++
                         val nextSub = playlist[currentSubPos]
-                        val nextDetail = detailProviderRef?.invoke(nextSub.index)
+                        val nextDetail = loadDetailFromMemoryOrDisk(nextSub)
                         val nextText = buildLectureScript(playlistCourse, playlistChapter, playlistChapterTitle, nextSub, nextDetail)
                         queue = splitIntoChunks(nextText, maxChars = NEURAL_CHUNK_MAX_CHARS)
                         currentChunkPos = 0
@@ -581,8 +635,8 @@ class LearnAudioPlayer private constructor(context: Context) {
         if (!s.isPlaying) return
         if (s.isPaused) {
             val settings = settingsStore.current()
-            if (canUseNeural(settings)) {
-                usingNeuralMode = true
+            requestLectureAudioFocus()
+            if (usingNeuralMode && canUseNeural(settings)) {
                 _state.value = s.copy(
                     isPaused = false,
                     statusText = "Neural (${settings.liveVoiceName.ifBlank { "Puck" }}) · ${s.chapterNumber}.${s.subModuleIndex + 1}",
@@ -599,6 +653,7 @@ class LearnAudioPlayer private constructor(context: Context) {
             }
         } else {
             cancelActivePlayback(keepSocket = true)
+            abandonLectureAudioFocus()
             _state.value = s.copy(
                 isPaused = true,
                 statusText = "Paused at ${s.chapterNumber}.${s.subModuleIndex + 1}",
@@ -638,6 +693,7 @@ class LearnAudioPlayer private constructor(context: Context) {
     fun stop(completedMsg: String = "") {
         pendingStart = false
         cancelActivePlayback(keepSocket = false)
+        abandonLectureAudioFocus()
         _state.value = AudioLectureState(
             speed = _state.value.speed,
             autoAdvance = _state.value.autoAdvance,

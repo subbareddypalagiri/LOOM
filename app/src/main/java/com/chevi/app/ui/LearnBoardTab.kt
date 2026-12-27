@@ -234,16 +234,7 @@ fun LearnBoardTab(
                 onRunPrompt("I paused the audio lecture at '${audioState.subModuleTitle}' in '${audioState.courseTitle}'. Explain this concept simply and wait for my doubt in ${state.preferredLanguage}.")
             },
             onRetryNeural = {
-                audioPlayer.startChapterLecture(
-                    courseTitle = state.courseTitle.ifBlank { audioState.courseTitle },
-                    chapterNumber = audioState.chapterNumber,
-                    chapterTitle = audioState.chapterTitle,
-                    subModules = state.deepLearn.subModules,
-                    startSubIndex = audioState.subModuleIndex,
-                    language = state.preferredLanguage,
-                    detailProvider = { idx -> learnStore.state.value.deepLearn.detailsByIndex[idx] },
-                    onSubChanged = { idx -> learnStore.selectDeepLearnSubModule(idx) },
-                )
+                audioPlayer.retryCurrentLecture()
             },
             onStop = { audioPlayer.stop() },
         )

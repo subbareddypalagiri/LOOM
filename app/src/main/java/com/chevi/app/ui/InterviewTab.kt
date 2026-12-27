@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -118,6 +119,7 @@ import com.chevi.app.learn.SearchHit
 fun InterviewTab(
     liveCallActive: Boolean,
     onStartLiveCall: () -> Unit,
+    onSendLiveInstruction: (String) -> Unit = {},
     onSpeakQuestion: (String) -> Unit,
     onJumpToLearnTopic: (SearchHit) -> Unit,
     onFullscreenChange: (Boolean) -> Unit = {},
@@ -220,7 +222,8 @@ fun InterviewTab(
                 onStartLiveCallWithContext = {
                     val contextPrompt = store.buildLiveCallContextPrompt()
                     if (liveCallActive) {
-                        onSpeakQuestion(contextPrompt)
+                        onSendLiveInstruction(contextPrompt)
+                        Toast.makeText(ctx, "Synced current question & rubric to Live Call!", Toast.LENGTH_SHORT).show()
                     } else {
                         onStartLiveCall()
                         Toast.makeText(ctx, "Live Call starting — tap Buds icon once connected to sync question!", Toast.LENGTH_SHORT).show()
@@ -642,7 +645,7 @@ private fun ModeAndDifficultySelector(
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text("ROUNDS", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.06.em, color = LoomPalette.GoldMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    listOf(3, 5, 6, 8, 10).forEach { r ->
+                    listOf(3, 4, 5, 6, 8, 10).forEach { r ->
                         val sel = totalRounds == r
                         Surface(
                             shape = CircleShape,
@@ -890,6 +893,24 @@ private fun InterviewRoomScreen(
 
     val primaryCount = InterviewParsers.countPrimaryRounds(state.exchanges)
     val onFollowUp = state.exchanges.lastOrNull()?.isFollowUp == true
+    val activeCompany = remember(state.selectedCompanyId) { CompanyRubricsCatalog.byId(state.selectedCompanyId) }
+    val roundMinutes = remember(primaryCount, state.kind, activeCompany) {
+        if (state.kind == InterviewKind.COMPANY_CV && activeCompany != null) {
+            val idx = ((primaryCount - 1).coerceAtLeast(0)) % activeCompany.rounds.size.coerceAtLeast(1)
+            activeCompany.rounds.getOrNull(idx)?.durationMinutes ?: 20
+        } else 15
+    }
+    var remainingSec by remember(primaryCount, roundMinutes) { androidx.compose.runtime.mutableIntStateOf(roundMinutes * 60) }
+    LaunchedEffect(primaryCount, roundMinutes) {
+        while (remainingSec > 0) {
+            kotlinx.coroutines.delay(1000L)
+            remainingSec--
+        }
+    }
+    val mm = remainingSec / 60
+    val ss = remainingSec % 60
+    val timerLabel = "%02d:%02d".format(mm, ss)
+    val timerColor = if (remainingSec <= 120) LoomPalette.Coral else LoomPalette.GoldBright
     val speechLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
             val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
@@ -912,8 +933,9 @@ private fun InterviewRoomScreen(
                 }
                 Column {
                     val fuTag = if (onFollowUp) " · +FU" else ""
+                    val qLabel = if (primaryCount == 0) "Starting" else "Q $primaryCount/${state.totalRounds}$fuTag"
                     Text(
-                        text = "${state.mode.label.uppercase()} · Q $primaryCount/${state.totalRounds}$fuTag",
+                        text = "${state.mode.label.uppercase()} · $qLabel",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (onFollowUp) LoomPalette.Coral else LoomPalette.GoldBright,
@@ -926,7 +948,14 @@ private fun InterviewRoomScreen(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = CircleShape,
+                    color = timerColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, timerColor.copy(alpha = 0.45f)),
+                ) {
+                    Text(timerLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = timerColor, modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp))
+                }
                 IconButton(onClick = onStartLiveCallWithContext, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Rounded.Headphones, contentDescription = "Buds voice interview", tint = if (liveCallActive) LoomPalette.Emerald else LoomPalette.Aqua)
                 }
@@ -982,7 +1011,7 @@ private fun InterviewRoomScreen(
                         }
                     }
 
-                    if (ex.userAnswer.isNotBlank()) {
+                    if (ex.userAnswer.isNotBlank() || ex.codeAnswer.isNotBlank()) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = LoomPalette.Aqua.copy(alpha = 0.12f),
@@ -991,7 +1020,9 @@ private fun InterviewRoomScreen(
                         ) {
                             Column(modifier = Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("YOU", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
-                                Text(ex.userAnswer, fontSize = 13.5.sp, color = LoomPalette.TextPrimary)
+                                if (ex.userAnswer.isNotBlank()) {
+                                    Text(ex.userAnswer, fontSize = 13.5.sp, color = LoomPalette.TextPrimary)
+                                }
                                 if (ex.codeAnswer.isNotBlank()) {
                                     Text(ex.codeAnswer, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFD1FAE5))
                                 }
@@ -999,7 +1030,8 @@ private fun InterviewRoomScreen(
                         }
                     }
 
-                    if (ex.scoreOutOf10 != null && (state.mode == InterviewMode.COACH || idx < state.exchanges.lastIndex)) {
+                    // Show mid-interview evaluations ONLY in COACH mode (REAL_MOCK & BAR_RAISER reveal feedback at the end!)
+                    if (ex.scoreOutOf10 != null && state.mode == InterviewMode.COACH) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = (if (ex.scoreOutOf10 >= 7) LoomPalette.Emerald else LoomPalette.Gold).copy(alpha = 0.10f),
@@ -1325,7 +1357,7 @@ private fun HistoryRecordDetailSheet(
                     color = if (record.overallScore >= 7.0) LoomPalette.Emerald else if (record.overallScore >= 5.0) LoomPalette.GoldBright else LoomPalette.Coral,
                 )
             }
-            if (record.techDepth > 0 || record.problemSolving > 0 || record.communication > 0) {
+            if (record.techDepth > 0 || record.problemSolving > 0 || record.cvDefense > 0 || record.communication > 0 || record.companyFit > 0) {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     listOf(
                         "Technical Depth" to record.techDepth,
@@ -1368,7 +1400,10 @@ private fun HistoryRecordDetailSheet(
                         Text("Q${i + 1} · ${ex.topicTag}${ex.scoreOutOf10?.let { " ($it/10)" } ?: ""}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
                         Text(ex.question, fontSize = 12.sp, color = LoomPalette.TextPrimary)
                         if (ex.userAnswer.isNotBlank()) Text("You: ${ex.userAnswer}", fontSize = 11.5.sp, color = LoomPalette.TextSecondary)
+                        if (ex.codeAnswer.isNotBlank()) Text(ex.codeAnswer, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = Color(0xFFD1FAE5))
+                        if (ex.nailed.isNotBlank()) Text("Nailed: ${ex.nailed}", fontSize = 11.sp, color = LoomPalette.Emerald)
                         if (ex.missing.isNotBlank()) Text("Gap: ${ex.missing}", fontSize = 11.sp, color = LoomPalette.Coral)
+                        if (ex.idealAnswer.isNotBlank()) Text("Ideal: ${ex.idealAnswer}", fontSize = 11.sp, color = LoomPalette.TextSecondary)
                     }
                 }
             }
@@ -1404,7 +1439,14 @@ private fun PasteCvSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { BottomSheetDefaults.DragHandle(color = Color.White.copy(alpha = 0.25f)) },
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Text("PASTE CV / RESUME TEXT", fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.07.em, color = LoomPalette.Aqua)
             OutlinedTextField(
                 value = draft,

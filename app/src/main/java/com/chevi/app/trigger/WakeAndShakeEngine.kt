@@ -65,6 +65,7 @@ class WakeAndShakeEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var shakeRegistered = false
+    @Volatile
     private var wakeWordWanted = false
     private var wakeRecognizer: SpeechRecognizer? = null
     private var wakeActive = false
@@ -169,6 +170,10 @@ class WakeAndShakeEngine(
                             consecutiveErrors = 0
                             scheduleWakeRestart(450L)
                         }
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                            wakeWordWanted = false
+                            CheviLogger.w("WakeShake", "Disabling wake listener due to missing RECORD_AUDIO permission")
+                        }
                         13 /* ERROR_LANGUAGE_UNAVAILABLE / SODA pack missing */ -> {
                             useExplicitLocale = false
                             consecutiveErrors++
@@ -210,7 +215,7 @@ class WakeAndShakeEngine(
             if (match != null) {
                 triggeredThisSession = true
                 vibratePulse()
-                stopWakeRecognizer()
+                mainHandler.post { stopWakeRecognizer() }
                 val cmd = if (!finalResult && match.second.isNullOrBlank()) null else match.second
                 CheviLogger.i("WakeShake", "Wake phrase triggered (cmd=${cmd != null})")
                 onWakeTriggered("wake_phrase", cmd)
@@ -253,7 +258,10 @@ class WakeAndShakeEngine(
         )
 
         fun parseWakePhraseCommand(transcript: String): Pair<String, String?>? {
-            val low = transcript.trim().lowercase().replace(Regex("[,!.?]+"), " ")
+            val low = transcript.trim().lowercase()
+                .replace(Regex("[,!.?]+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
             for (prefix in WAKE_PREFIXES) {
                 val idx = low.indexOf(prefix)
                 if (idx >= 0) {
