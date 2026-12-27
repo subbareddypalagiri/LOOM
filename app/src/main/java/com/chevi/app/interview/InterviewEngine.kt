@@ -1978,23 +1978,27 @@ class InterviewStore private constructor(context: Context) {
                     nextArr.optString(it).trim().takeIf { s -> s.isNotBlank() }
                 }
                 val exArr = o.optJSONArray("exchanges") ?: JSONArray()
-                val exchanges = (0 until exArr.length()).mapNotNull { idx ->
-                    val eo = exArr.optJSONObject(idx) ?: return@mapNotNull null
-                    val sc = eo.optInt("score", -1).takeIf { it in 0..10 }
-                    InterviewExchange(
-                        roundNumber = eo.optInt("round_number", idx + 1),
-                        roundLabel = eo.optString("round_label", "Round ${idx + 1}"),
-                        topicTag = eo.optString("topic_tag", "Technical"),
-                        isFollowUp = eo.optBoolean("is_follow_up", false),
-                        question = eo.optString("question", ""),
-                        userAnswer = eo.optString("user_answer", ""),
-                        codeAnswer = eo.optString("code_answer", ""),
-                        usedHint = eo.optBoolean("used_hint", false),
-                        scoreOutOf10 = sc,
-                        nailed = eo.optString("nailed", ""),
-                        missing = eo.optString("missing", ""),
-                        idealAnswer = eo.optString("ideal_answer", ""),
-                    )
+                val exchanges = buildList {
+                    for (idx in 0 until exArr.length()) {
+                        val eo = exArr.optJSONObject(idx) ?: continue
+                        val sc = eo.optInt("score", -1).takeIf { it in 0..10 }
+                        add(
+                            InterviewExchange(
+                                roundNumber = eo.optInt("round_number", idx + 1),
+                                roundLabel = eo.optString("round_label", "Round ${idx + 1}"),
+                                topicTag = eo.optString("topic_tag", "Technical"),
+                                isFollowUp = eo.optBoolean("is_follow_up", false),
+                                question = eo.optString("question", ""),
+                                userAnswer = eo.optString("user_answer", ""),
+                                codeAnswer = eo.optString("code_answer", ""),
+                                usedHint = eo.optBoolean("used_hint", false),
+                                scoreOutOf10 = sc,
+                                nailed = eo.optString("nailed", ""),
+                                missing = eo.optString("missing", ""),
+                                idealAnswer = eo.optString("ideal_answer", ""),
+                            ),
+                        )
+                    }
                 }
                 InterviewRecord(
                     id = o.optLong("id", System.currentTimeMillis()),

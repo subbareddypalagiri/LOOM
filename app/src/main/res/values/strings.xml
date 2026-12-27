@@ -11,4 +11,7 @@
     <string name="shortcut_snap_long">Snap anything and explain</string>
     <string name="shortcut_speak_short">Speak Coach</string>
     <string name="shortcut_speak_long">Practice spoken English</string>
+    <string name="widget_action_talk">Talk</string>
+    <string name="widget_action_live">Live</string>
+    <string name="widget_action_catchup">Catch-Up</string>
 </resources>

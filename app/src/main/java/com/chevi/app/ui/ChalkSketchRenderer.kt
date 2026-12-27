@@ -25,9 +25,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -234,6 +238,8 @@ private fun MemoryMapChalkSketch(
     val rightItems = indexedBoxes.filter { it.first !in leftIndices }
 
     val rowCount = maxOf(leftItems.size, rightItems.size).coerceAtLeast(1)
+    val cardCenterY = remember(sketch.boxes) { mutableStateMapOf<Int, Float>() }
+    var bridgeTopInRoot by remember { mutableFloatStateOf(0f) }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         // Middle curved Bezier pointer canvas overlay between Stack & Heap columns
@@ -253,21 +259,30 @@ private fun MemoryMapChalkSketch(
                     color = LoomPalette.ChalkGoldAccent,
                 )
                 leftItems.forEach { (origIdx, box) ->
-                    ChalkSketchNodeCard(
-                        box = box,
-                        accent = LoomPalette.ChalkGoldAccent,
-                        highlighted = origIdx == focusedIdx || box.active,
-                        onClick = { onTapBox(origIdx) },
-                    )
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            cardCenterY[origIdx] = coords.positionInRoot().y + coords.size.height / 2f
+                        },
+                    ) {
+                        ChalkSketchNodeCard(
+                            box = box,
+                            accent = LoomPalette.ChalkGoldAccent,
+                            highlighted = origIdx == focusedIdx || box.active,
+                            onClick = { onTapBox(origIdx) },
+                        )
+                    }
                 }
             }
 
-            // Center pointer bridge Canvas drawing curved chalk Bezier arrows
+            // Center pointer bridge Canvas drawing curved chalk Bezier arrows aligned to measured card centers
             val minCanvasHeight = (rowCount * 62 + 24).dp
             Canvas(
                 modifier = Modifier
                     .width(56.dp)
-                    .height(minCanvasHeight),
+                    .height(minCanvasHeight)
+                    .onGloballyPositioned { coords ->
+                        bridgeTopInRoot = coords.positionInRoot().y
+                    },
             ) {
                 val midX = size.width / 2f
                 drawLine(
@@ -293,8 +308,10 @@ private fun MemoryMapChalkSketch(
                     val lRow = leftPosMap[arrow.fromIndex]
                     val rRow = rightPosMap[arrow.toIndex]
                     if (lRow != null && rRow != null) {
-                        val y1 = topOffset + lRow * rowPitch
-                        val y2 = topOffset + rRow * rowPitch
+                        val measuredY1 = cardCenterY[arrow.fromIndex]?.let { it - bridgeTopInRoot }
+                        val measuredY2 = cardCenterY[arrow.toIndex]?.let { it - bridgeTopInRoot }
+                        val y1 = measuredY1 ?: (topOffset + lRow * rowPitch)
+                        val y2 = measuredY2 ?: (topOffset + rRow * rowPitch)
                         val isHot = arrow.fromIndex == focusedIdx || arrow.toIndex == focusedIdx
                         val strokeClr = if (isHot) LoomPalette.ChalkGoldAccent else LoomPalette.Aqua
                         drawCurvedChalkArrow(
@@ -320,12 +337,18 @@ private fun MemoryMapChalkSketch(
                     color = LoomPalette.Aqua,
                 )
                 rightItems.forEach { (origIdx, box) ->
-                    ChalkSketchNodeCard(
-                        box = box,
-                        accent = LoomPalette.Aqua,
-                        highlighted = origIdx == focusedIdx || box.active,
-                        onClick = { onTapBox(origIdx) },
-                    )
+                    Box(
+                        modifier = Modifier.onGloballyPositioned { coords ->
+                            cardCenterY[origIdx] = coords.positionInRoot().y + coords.size.height / 2f
+                        },
+                    ) {
+                        ChalkSketchNodeCard(
+                            box = box,
+                            accent = LoomPalette.Aqua,
+                            highlighted = origIdx == focusedIdx || box.active,
+                            onClick = { onTapBox(origIdx) },
+                        )
+                    }
                 }
             }
         }

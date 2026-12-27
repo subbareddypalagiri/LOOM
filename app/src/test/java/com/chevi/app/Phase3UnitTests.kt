@@ -886,4 +886,15 @@ class Phase3UnitTests {
         assertNull(restored.first().replyAction)
         assertNull(restored.first().remoteInput)
     }
+
+    @Test
+    fun mediaSessionLectureRouting_routesEarbudKeysOnlyWhenLectureActive() {
+        assertTrue(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(true, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertTrue(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(true, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertTrue(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(true, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS))
+        assertTrue(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(true, android.view.KeyEvent.KEYCODE_HEADSETHOOK))
+        assertFalse(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(true, android.view.KeyEvent.KEYCODE_VOICE_ASSIST))
+        assertFalse(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(false, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        assertFalse(com.chevi.app.trigger.TriggerManager.shouldRouteKeyToLecture(false, android.view.KeyEvent.KEYCODE_MEDIA_NEXT))
+    }
 }

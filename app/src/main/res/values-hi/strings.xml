@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Loom</string>
+    <string name="widget_label">Loom से बात करें</string>
+    <string name="tile_label">Loom से बात करें</string>
+    <string name="accessibility_service_desc">आवाज़ से ऐप्स खोलने, स्क्रॉल करने और हैंड्स-फ़्री कंट्रोल के लिए Loom इस सेवा का उपयोग करता है। पासवर्ड या बैंक PIN कभी नहीं पढ़ता।</string>
+    <string name="shortcut_live_short">लाइव कॉल</string>
+    <string name="shortcut_live_long">Loom लाइव कॉल शुरू करें</string>
+    <string name="shortcut_catchup_short">कैच-अप</string>
+    <string name="shortcut_catchup_long">मैंने क्या मिस किया?</string>
+    <string name="shortcut_snap_short">स्नैप और पढ़ें</string>
+    <string name="shortcut_snap_long">फ़ोटो लें और सरल व्याख्या सुनें</string>
+    <string name="shortcut_speak_short">स्पीक कोच</string>
+    <string name="shortcut_speak_long">इंग्लिश बोलने का अभ्यास करें</string>
+    <string name="widget_action_talk">बात</string>
+    <string name="widget_action_live">लाइव</string>
+    <string name="widget_action_catchup">अपडेट्स</string>
+</resources>

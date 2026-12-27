@@ -205,6 +205,25 @@ class BudsService : Service() {
         }
 
         triggerManager.startMediaSession()
+        TriggerManager.lectureControls = object : TriggerManager.LectureMediaControls {
+            override fun isActive(): Boolean =
+                com.chevi.app.learn.LearnAudioPlayer.get(this@BudsService).state.value.isPlaying
+
+            override fun onTogglePlayPause() {
+                val player = com.chevi.app.learn.LearnAudioPlayer.get(this@BudsService)
+                player.togglePauseResume()
+                val s = player.state.value
+                triggerManager.updatePlaybackState(s.isPlaying && !s.isPaused)
+            }
+
+            override fun onNext() {
+                com.chevi.app.learn.LearnAudioPlayer.get(this@BudsService).skipNextSub()
+            }
+
+            override fun onPrevious() {
+                com.chevi.app.learn.LearnAudioPlayer.get(this@BudsService).skipPrevSub()
+            }
+        }
         audioRouter.refreshBluetoothProfileName()
         serviceScope.launch(Dispatchers.IO) {
             AppAndDeviceTools.warmLauncherCache(this@BudsService)
@@ -428,6 +447,7 @@ class BudsService : Service() {
         audioDeviceCb?.let { audioRouter.unregisterDeviceCallback(it) }
         audioDeviceCb = null
         audioRouter.endVoiceInputAndRestoreMedia()
+        TriggerManager.lectureControls = null
         if (::triggerManager.isInitialized) triggerManager.release()
         if (::floatingHud.isInitialized) floatingHud.hide()
         if (::wakeAndShake.isInitialized) wakeAndShake.release()

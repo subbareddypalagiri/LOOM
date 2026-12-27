@@ -85,6 +85,30 @@ class TriggerManager(
                             // In diagnostics Tap Test mode, capture keycode without starting voice loop.
                             return true
                         }
+                        val lecture = lectureControls
+                        if (lecture != null && lecture.isActive()) {
+                            when (event.keyCode) {
+                                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                                KeyEvent.KEYCODE_MEDIA_PLAY,
+                                KeyEvent.KEYCODE_MEDIA_PAUSE,
+                                KeyEvent.KEYCODE_HEADSETHOOK,
+                                -> {
+                                    recordTrigger("lecture:$keyName")
+                                    lecture.onTogglePlayPause()
+                                    return true
+                                }
+                                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                                    recordTrigger("lecture:NEXT")
+                                    lecture.onNext()
+                                    return true
+                                }
+                                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                                    recordTrigger("lecture:PREV")
+                                    lecture.onPrevious()
+                                    return true
+                                }
+                            }
+                        }
                         if (event.keyCode in SUPPORTED_EARBUD_KEYS) {
                             recordTrigger("earbud:$keyName")
                             onTalkTrigger("earbud:$keyName")
@@ -95,11 +119,39 @@ class TriggerManager(
                 }
 
                 override fun onPlay() {
-                    handleTransportAction("earbud:onPlay")
+                    val lecture = lectureControls
+                    if (lecture != null && lecture.isActive()) {
+                        recordTrigger("lecture:onPlay")
+                        lecture.onTogglePlayPause()
+                    } else {
+                        handleTransportAction("earbud:onPlay")
+                    }
                 }
 
                 override fun onPause() {
-                    handleTransportAction("earbud:onPause")
+                    val lecture = lectureControls
+                    if (lecture != null && lecture.isActive()) {
+                        recordTrigger("lecture:onPause")
+                        lecture.onTogglePlayPause()
+                    } else {
+                        handleTransportAction("earbud:onPause")
+                    }
+                }
+
+                override fun onSkipToNext() {
+                    val lecture = lectureControls
+                    if (lecture != null && lecture.isActive()) {
+                        recordTrigger("lecture:onNext")
+                        lecture.onNext()
+                    }
+                }
+
+                override fun onSkipToPrevious() {
+                    val lecture = lectureControls
+                    if (lecture != null && lecture.isActive()) {
+                        recordTrigger("lecture:onPrev")
+                        lecture.onPrevious()
+                    }
                 }
             })
 
@@ -109,6 +161,8 @@ class TriggerManager(
                         PlaybackStateCompat.ACTION_PLAY_PAUSE or
                             PlaybackStateCompat.ACTION_PLAY or
                             PlaybackStateCompat.ACTION_PAUSE or
+                            PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                            PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
                             PlaybackStateCompat.ACTION_STOP,
                     )
                     .setState(PlaybackStateCompat.STATE_PAUSED, 0L, 1f)
@@ -193,14 +247,57 @@ class TriggerManager(
         }
     }
 
+    interface LectureMediaControls {
+        fun isActive(): Boolean
+        fun onTogglePlayPause()
+        fun onNext()
+        fun onPrevious()
+    }
+
+    fun updatePlaybackState(isPlaying: Boolean) {
+        val state = if (isPlaying) PlaybackStateCompat.STATE_PLAYING else PlaybackStateCompat.STATE_PAUSED
+        session?.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(
+                    PlaybackStateCompat.ACTION_PLAY_PAUSE or
+                        PlaybackStateCompat.ACTION_PLAY or
+                        PlaybackStateCompat.ACTION_PAUSE or
+                        PlaybackStateCompat.ACTION_SKIP_TO_NEXT or
+                        PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackStateCompat.ACTION_STOP,
+                )
+                .setState(state, 0L, 1f)
+                .build(),
+        )
+    }
+
     companion object {
+        @Volatile
+        var lectureControls: LectureMediaControls? = null
+
         private val SUPPORTED_EARBUD_KEYS = setOf(
             KeyEvent.KEYCODE_HEADSETHOOK,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY,
             KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
             KeyEvent.KEYCODE_VOICE_ASSIST,
         )
+
+        /**
+         * Pure-Kotlin routing rule: when a lecture is actively playing/paused, earbud
+         * media taps control lecture playback instead of launching a new voice turn.
+         */
+        fun shouldRouteKeyToLecture(lectureActive: Boolean, keyCode: Int): Boolean {
+            if (!lectureActive) return false
+            return keyCode == KeyEvent.KEYCODE_HEADSETHOOK ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PLAY ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PAUSE ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                keyCode == KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        }
 
         private val _diagnostics = MutableStateFlow(TriggerDiagnostics())
         val diagnostics: StateFlow<TriggerDiagnostics> = _diagnostics.asStateFlow()

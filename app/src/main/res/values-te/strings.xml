@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Loom</string>
+    <string name="widget_label">Loom తో మాట్లాడండి</string>
+    <string name="tile_label">Loom తో మాట్లాడండి</string>
+    <string name="accessibility_service_desc">వాయిస్‌తో యాప్‌లు తెరవడం, స్క్రోల్ చేయడం, బటన్‌లు నొక్కడం మరియు హ్యాండ్స్-ఫ్రీ కంట్రోల్ కోసం Loom ఈ సర్వీస్ వాడుతుంది. పాస్‌వర్డ్‌లు లేదా బ్యాంక్ PINలు ఎప్పుడూ చదవదు.</string>
+    <string name="shortcut_live_short">లైవ్ కాల్</string>
+    <string name="shortcut_live_long">Loom లైవ్ కాల్ ప్రారంభించు</string>
+    <string name="shortcut_catchup_short">క్యాచ్-అప్</string>
+    <string name="shortcut_catchup_long">ఏం మిస్ అయ్యాను?</string>
+    <string name="shortcut_snap_short">స్నాప్ &amp; రీడ్</string>
+    <string name="shortcut_snap_long">ఫోటో తీసి సరళంగా తెలుసుకోండి</string>
+    <string name="shortcut_speak_short">స్పీక్ కోచ్</string>
+    <string name="shortcut_speak_long">ఇంగ్లీష్ మాట్లాడే సాధన</string>
+    <string name="widget_action_talk">మాట్లాడు</string>
+    <string name="widget_action_live">లైవ్</string>
+    <string name="widget_action_catchup">అప్‌డేట్స్</string>
+</resources>

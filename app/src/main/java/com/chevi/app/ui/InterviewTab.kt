@@ -1197,6 +1197,38 @@ private fun InterviewRoomScreen(
                     Text("Submit →", fontWeight = FontWeight.Bold)
                 }
             }
+
+            val liveUserTurns = com.chevi.app.service.BudsService.uiState.collectAsState().value.chatHistory
+            val latestLiveUser = liveUserTurns.lastOrNull { it.isUser && it.text.trim().length >= 6 }?.text?.trim().orEmpty()
+            if (latestLiveUser.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = LoomPalette.Aqua.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.30f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            answerDraft = if (answerDraft.isBlank()) latestLiveUser else "${answerDraft.trim()} $latestLiveUser"
+                            Toast.makeText(ctx, "Imported voice answer from Live Call", Toast.LENGTH_SHORT).show()
+                        },
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    ) {
+                        Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Use Live Answer: \"${latestLiveUser.take(56)}${if (latestLiveUser.length > 56) "…" else ""}\"",
+                            fontSize = 11.sp,
+                            color = LoomPalette.Aqua,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
     }
 }

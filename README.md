@@ -36,6 +36,7 @@
 - **Sensitive Screen Blocker & PII Redaction** ([`SecurityGuard.kt`](app/src/main/java/com/chevi/app/security/SecurityGuard.kt)): Blocks banking/UPI apps, password managers, authenticators, and OTP/CVV/PIN screens; redacts API keys, OTPs, card numbers, and IDs from logs and clipboards.
 - **1-Tap Backup & Restore (JSON)** (`Profile`): Export/import memories, tasks, notes, reminders, Learn progress, and Interview history via Android Storage Access Framework (`allowBackup="false"` stays intact; API keys excluded).
 - **1-Tap Share Redacted Debug Log** (`Audio`): Export a secret-stripped `.txt` diagnostic log for quick troubleshooting across OEM devices.
+- **Privacy Policy**: Ready-to-host document at [`PRIVACY_POLICY.md`](PRIVACY_POLICY.md) covering all Android permissions (`RECORD_AUDIO`, `CAMERA`, `AccessibilityService`, `NotificationListenerService`).
 - **R8 Shrinking & ProGuard**: Enabled on `release` builds with keep rules in [`app/proguard-rules.pro`](app/proguard-rules.pro).
 
 ---
