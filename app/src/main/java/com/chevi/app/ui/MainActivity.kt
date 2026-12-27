@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BluetoothAudio
+import androidx.compose.material.icons.filled.BusinessCenter
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Home
@@ -275,6 +276,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
     }
 
     var isLearnFullscreen by remember { mutableStateOf(false) }
+    var isInterviewFullscreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(autoRequestMic) {
         if (autoRequestMic) {
@@ -285,6 +287,9 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
         if (selectedTab != 1 && isLearnFullscreen) {
             isLearnFullscreen = false
         }
+        if (selectedTab != 5 && isInterviewFullscreen) {
+            isInterviewFullscreen = false
+        }
     }
 
     LoomAuroraBackdrop(isActive = serviceState.liveCallActive || serviceState.micActive) {
@@ -292,7 +297,7 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
             containerColor = Color.Transparent,
             bottomBar = {
                 AnimatedVisibility(
-                    visible = !(selectedTab == 1 && isLearnFullscreen),
+                    visible = !(selectedTab == 1 && isLearnFullscreen) && !(selectedTab == 5 && isInterviewFullscreen),
                     enter = slideInVertically(tween(260)) { it } + fadeIn(tween(200)),
                     exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(150)),
                 ) {
@@ -310,21 +315,28 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
                                 icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                label = { Text("Home", fontSize = 10.sp) },
+                                label = { Text("Home", fontSize = 9.sp, maxLines = 1, softWrap = false) },
                                 colors = navColors,
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
                                 icon = { Icon(Icons.Default.MenuBook, contentDescription = "Learn") },
-                                label = { Text("Learn", fontSize = 10.sp) },
+                                label = { Text("Learn", fontSize = 9.sp, maxLines = 1, softWrap = false) },
+                                colors = navColors,
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 5,
+                                onClick = { selectedTab = 5 },
+                                icon = { Icon(Icons.Default.BusinessCenter, contentDescription = "Interview") },
+                                label = { Text("Interview", fontSize = 8.5.sp, maxLines = 1, softWrap = false) },
                                 colors = navColors,
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
                                 icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
-                                label = { Text("Settings", fontSize = 10.sp) },
+                                label = { Text("Settings", fontSize = 9.sp, maxLines = 1, softWrap = false) },
                                 colors = navColors,
                             )
                             NavigationBarItem(
@@ -335,14 +347,14 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                                     selectedTab = 3
                                 },
                                 icon = { Icon(Icons.Default.BluetoothAudio, contentDescription = "Audio") },
-                                label = { Text("Audio", fontSize = 10.sp) },
+                                label = { Text("Audio", fontSize = 9.sp, maxLines = 1, softWrap = false) },
                                 colors = navColors,
                             )
                             NavigationBarItem(
                                 selected = selectedTab == 4,
                                 onClick = { selectedTab = 4 },
                                 icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                                label = { Text("Profile", fontSize = 10.sp) },
+                                label = { Text("Profile", fontSize = 9.sp, maxLines = 1, softWrap = false) },
                                 colors = navColors,
                             )
                         }
@@ -430,6 +442,19 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                         settings = settings,
                         usage = usage,
                         onUpdate = { transform -> settingsStore.update(transform) },
+                    )
+
+                    5 -> InterviewTab(
+                        liveCallActive = serviceState.liveCallActive,
+                        onStartLiveCall = { runWithVoicePermissions { BudsService.startLiveCallMode(ctx) } },
+                        onSpeakQuestion = { q -> runWithVoicePermissions { BudsService.sendTextPrompt(ctx, "Read this interview question clearly in a calm interviewer tone without answering it: $q") } },
+                        onJumpToLearnTopic = { hit ->
+                            val learnStore = com.chevi.app.learn.LearnStore.get(ctx)
+                            learnStore.loadMasterSyllabusForSubject(hit.courseTitle, learnStore.state.value.preferredLanguage)
+                            learnStore.openDeepLearnChapter(hit.chapterNumber, autoStartFirst = true, initialSubIndex = hit.subIndex)
+                            selectedTab = 1
+                        },
+                        onFullscreenChange = { isInterviewFullscreen = it },
                     )
                 }
             }

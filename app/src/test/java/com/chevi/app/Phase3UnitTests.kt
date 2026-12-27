@@ -644,4 +644,82 @@ class Phase3UnitTests {
         assertEquals("Signals & Systems", extracted?.subjectTitle)
         assertEquals(2, extracted?.chapterCount)
     }
+
+    @Test
+    fun interviewStudio_all24CompaniesAndParsersMatchRealBarAndLearnBridge() {
+        val all = com.chevi.app.interview.CompanyRubricsCatalog.allCompanies
+        assertEquals("Expected 24 real company blueprints", 24, all.size)
+
+        val ids = all.map { it.id }
+        assertEquals("Duplicate company IDs found", ids.size, ids.toSet().size)
+
+        val byTierCounts = com.chevi.app.interview.CompanyTier.entries.associateWith { tier ->
+            com.chevi.app.interview.CompanyRubricsCatalog.byTier(tier).size
+        }
+        assertEquals(8, byTierCounts[com.chevi.app.interview.CompanyTier.FAANG_GLOBAL])
+        assertEquals(6, byTierCounts[com.chevi.app.interview.CompanyTier.INDIAN_PRODUCT])
+        assertEquals(4, byTierCounts[com.chevi.app.interview.CompanyTier.CHIP_SYSTEMS])
+        assertEquals(6, byTierCounts[com.chevi.app.interview.CompanyTier.CAMPUS_SERVICE])
+
+        all.forEach { company ->
+            assertTrue("${company.id} should have 3-4 rounds", company.rounds.size in 3..4)
+            company.rounds.forEachIndexed { idx, rd ->
+                assertEquals("${company.id} round numbering gap", idx + 1, rd.number)
+                assertTrue("${company.id} rd${rd.number} name blank", rd.name.isNotBlank())
+                assertTrue("${company.id} rd${rd.number} duration <= 0", rd.durationMinutes > 0)
+            }
+            val weightSum = company.topicWeights.sumOf { it.weightPercent }
+            assertEquals("${company.id} topic weights must sum to 100", 100, weightSum)
+            assertTrue("${company.id} redFlags must be >= 3", company.redFlags.size >= 3)
+            assertTrue("${company.id} cvExpectations must be >= 3", company.cvExpectations.size >= 3)
+            assertTrue("${company.id} sampleToughQuestions must be >= 3", company.sampleToughQuestions.size >= 3)
+            // Every company sample question must avoid basic textbook fluff
+            company.sampleToughQuestions.forEach { q ->
+                assertFalse("${company.id} trivial question: $q", q.equals("What is OOP?", ignoreCase = true))
+                assertTrue("${company.id} question too short: $q", q.length >= 25)
+            }
+            // Every topic weight learnQuery must map to a valid Learn topic hit
+            company.topicWeights.forEach { tw ->
+                val hit = com.chevi.app.interview.InterviewParsers.mapWeakTopicToLearn(tw.topic, tw.learnQuery)
+                assertTrue("${company.id} topic '${tw.topic}' (query='${tw.learnQuery}') failed to bridge to Learn", hit != null)
+            }
+        }
+
+        // CV JSON parsing + Gap Analyzer
+        val cv = com.chevi.app.interview.InterviewParsers.parseCvJson(
+            rawJson = """{"candidate_name":"Arjun","degree":"B.Tech CSE","skills":["Java","Redis","SQL","Graphs"],"projects":[{"name":"FlashCart","tech_stack":"Java, Redis, PostgreSQL","summary":"Handled 2000 req/s with 40% latency drop using cache-aside","likely_grill_question":"How did you avoid cache stampede?"}],"internships":["Backend Intern @ Startup"],"achievements":["ICPC Regionalist"]}""",
+            rawTextFallback = "",
+            source = "pdf",
+        )
+        assertTrue(cv != null && cv.isPresent)
+        assertEquals("Arjun", cv?.candidateName)
+        assertEquals(1, cv?.projects?.size)
+
+        val amazon = com.chevi.app.interview.CompanyRubricsCatalog.byId("amazon")!!
+        val gap = com.chevi.app.interview.InterviewParsers.analyzeCvGap(cv!!, amazon)
+        assertTrue("Expected positive readiness score", gap.readinessPercent in 15..96)
+        assertTrue("Expected grill areas populated", gap.expectedGrillAreas.isNotEmpty())
+
+        // Evaluation & Follow-up parsing
+        val eval = com.chevi.app.interview.InterviewParsers.parseEvaluationJson(
+            """{"score":6,"nailed":"Identified cache-aside pattern","missing":"Missed stampede lock & TTL jitter","ideal_answer":"Use single-flight mutex + jittered TTL","should_follow_up":true,"follow_up_question":"What if Redis node dies mid-spike?","follow_up_topic":"Caching","follow_up_hint":"Think fallback & rate limiting"}""",
+        )
+        assertEquals(6, eval?.score)
+        assertTrue(eval?.shouldFollowUp == true)
+        assertEquals("What if Redis node dies mid-spike?", eval?.followUpQuestion)
+
+        // Scorecard parsing + weak topic bridge
+        val exchanges = listOf(
+            com.chevi.app.interview.InterviewExchange(1, "Round 1", "HashMap Internals", false, "Explain collisions", scoreOutOf10 = 5, missing = "Missed treeification threshold"),
+            com.chevi.app.interview.InterviewExchange(2, "Round 2", "Operating Systems", false, "Deadlock avoidance", scoreOutOf10 = 8, nailed = "Banker safety check"),
+        )
+        val scorecard = com.chevi.app.interview.InterviewParsers.parseScorecardJson(
+            rawJson = """{"verdict":"Lean Hire","overall_score":6.5,"tech_depth":65,"problem_solving":70,"cv_defense":62,"communication":75,"company_fit":72,"summary_feedback":"Good systems base; tighten Java internals.","weak_topics":[{"topic":"HashMap Internals","reason":"Missed Java 8 RB-Tree threshold","learn_query":"HashMap"}],"cv_improvements":["Add p99 metrics"],"next_steps":["Drill Collections Ch 13"]}""",
+            fallbackExchanges = exchanges,
+            company = amazon,
+        )
+        assertEquals("Lean Hire", scorecard.verdict)
+        assertEquals(65, scorecard.techDepth)
+        assertTrue(scorecard.weakTopics.firstOrNull()?.studyHit != null)
+    }
 }
