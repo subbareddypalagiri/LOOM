@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BusinessCenter
@@ -56,7 +57,6 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -1292,7 +1292,7 @@ private fun InterviewReportScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 ) {
-                                    Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
                                     Text("Study ${hit.title} →", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
                                 }
                             }

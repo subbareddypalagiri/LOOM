@@ -140,6 +140,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import com.chevi.app.audio.AudioDiagnostics
 import com.chevi.app.audio.AudioRouter
 import com.chevi.app.brain.GeminiLiveClient
@@ -149,9 +150,11 @@ import com.chevi.app.data.CheviSettings
 import com.chevi.app.data.DailyUsage
 import com.chevi.app.data.FriendMemoryDb
 import com.chevi.app.data.LlmProvider
+import com.chevi.app.data.LoomBackupManager
 import com.chevi.app.data.LocalWorkspaceStore
 import com.chevi.app.data.SettingsStore
 import com.chevi.app.data.UsageTracker
+import com.chevi.app.diagnostics.CheviLogger
 import com.chevi.app.phone.LoomAccessibilityService
 import com.chevi.app.phone.NotificationCache
 import com.chevi.app.security.SecurityGuard
@@ -168,6 +171,9 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableIntStateOf(0)
+    private var pendingShortcut by mutableStateOf<String?>(null)
+    private var pendingSharedText by mutableStateOf<String?>(null)
+    private var pendingSharedImageUri by mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -177,6 +183,7 @@ class MainActivity : ComponentActivity() {
         )
 
         val autoRequestMic = intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) ?: false
+        extractIncomingIntent(intent)
 
         setContent {
             val tick = resumeTick
@@ -193,7 +200,43 @@ class MainActivity : ComponentActivity() {
                 ),
                 typography = LoomTypography,
             ) {
-                LoomMainScreen(autoRequestMic = autoRequestMic, resumeTick = tick)
+                LoomMainScreen(
+                    autoRequestMic = autoRequestMic,
+                    resumeTick = tick,
+                    pendingShortcut = pendingShortcut,
+                    pendingSharedText = pendingSharedText,
+                    pendingSharedImageUri = pendingSharedImageUri,
+                    onConsumeIncoming = {
+                        pendingShortcut = null
+                        pendingSharedText = null
+                        pendingSharedImageUri = null
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractIncomingIntent(intent)
+    }
+
+    private fun extractIncomingIntent(incoming: Intent?) {
+        if (incoming == null) return
+        val shortcut = incoming.getStringExtra(EXTRA_SHORTCUT_ACTION)?.takeIf { it.isNotBlank() }
+        if (shortcut != null) {
+            pendingShortcut = shortcut
+            return
+        }
+        if (incoming.action == Intent.ACTION_SEND) {
+            val type = incoming.type.orEmpty()
+            if (type.startsWith("image/")) {
+                val uri = IntentCompat.getParcelableExtra(incoming, Intent.EXTRA_STREAM, Uri::class.java)
+                if (uri != null) pendingSharedImageUri = uri
+            } else if (type.startsWith("text/")) {
+                val txt = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+                if (txt.isNotBlank()) pendingSharedText = txt
             }
         }
     }
@@ -206,11 +249,19 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_REQUEST_MIC = "request_mic"
+        const val EXTRA_SHORTCUT_ACTION = "shortcut_action"
     }
 }
 
 @Composable
-private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
+private fun LoomMainScreen(
+    autoRequestMic: Boolean,
+    resumeTick: Int,
+    pendingShortcut: String? = null,
+    pendingSharedText: String? = null,
+    pendingSharedImageUri: Uri? = null,
+    onConsumeIncoming: () -> Unit = {},
+) {
     val ctx = LocalContext.current
     val notifEnabledNow = remember(resumeTick) { NotificationCache.isListenerEnabled(ctx) }
     val screenEnabledNow = remember(resumeTick) { LoomAccessibilityService.isEnabled(ctx) }
@@ -392,6 +443,25 @@ private fun LoomMainScreen(autoRequestMic: Boolean, resumeTick: Int) {
                                         BudsService.announceInEarbuds(ctx, text)
                                     }
                                 },
+                                onSaveOnboarding = { name, lang, apiKey ->
+                                    val cleanKey = apiKey.replace(Regex("\\s+"), "")
+                                    settingsStore.update { cur ->
+                                        cur.copy(
+                                            userName = name.trim().ifBlank { cur.userName },
+                                            preferredSpeechLang = lang,
+                                            provider = if (cleanKey.isNotBlank()) LlmProvider.GEMINI_DIRECT else cur.provider,
+                                            modelName = if (cleanKey.isNotBlank() && !cur.modelName.startsWith("gemini")) "gemini-2.5-flash" else cur.modelName,
+                                            debugApiKey = if (cleanKey.isNotBlank()) cleanKey else cur.debugApiKey,
+                                        )
+                                    }
+                                    if (cleanKey.isNotBlank()) {
+                                        Toast.makeText(ctx, "Loom is ready! Tap the orb to talk.", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                pendingShortcut = pendingShortcut,
+                                pendingSharedText = pendingSharedText,
+                                pendingSharedImageUri = pendingSharedImageUri,
+                                onConsumeIncoming = onConsumeIncoming,
                                 onOpenSettings = { selectedTab = 2 },
                             )
 
@@ -511,6 +581,11 @@ private fun HomeTab(
     onToggleBtMic: (Boolean) -> Unit,
     onToggleAutoSleep: (Boolean) -> Unit,
     onReadInEarbuds: (String) -> Unit,
+    onSaveOnboarding: (name: String, language: String, apiKey: String) -> Unit,
+    pendingShortcut: String?,
+    pendingSharedText: String?,
+    pendingSharedImageUri: Uri?,
+    onConsumeIncoming: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -520,6 +595,29 @@ private fun HomeTab(
     var showSpeakingSheet by remember { mutableStateOf(false) }
     var showSnapSheet by remember { mutableStateOf(false) }
     var showMemorySheet by remember { mutableStateOf(false) }
+    var sharedTextForSheet by remember { mutableStateOf<String?>(null) }
+    var sharedImageForSheet by remember { mutableStateOf<Uri?>(null) }
+
+    LaunchedEffect(pendingShortcut, pendingSharedText, pendingSharedImageUri) {
+        if (pendingShortcut != null) {
+            when (pendingShortcut) {
+                "live_call" -> onStartLiveCall()
+                "catch_up" -> showCatchUpSheet = true
+                "snap_read" -> {
+                    sharedTextForSheet = null
+                    sharedImageForSheet = null
+                    showSnapSheet = true
+                }
+                "speak_coach" -> showSpeakingSheet = true
+            }
+            onConsumeIncoming()
+        } else if (pendingSharedImageUri != null || !pendingSharedText.isNullOrBlank()) {
+            sharedTextForSheet = pendingSharedText
+            sharedImageForSheet = pendingSharedImageUri
+            showSnapSheet = true
+            onConsumeIncoming()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -611,25 +709,95 @@ private fun HomeTab(
                 if ((!settings.useDebugDirectApi && settings.proxyUrl.contains("api.chevi.app")) ||
                     (settings.useDebugDirectApi && settings.debugApiKey.isBlank())
                 ) {
+                    var onbName by remember(settings.userName) { mutableStateOf(settings.userName) }
+                    var onbLang by remember(settings.preferredSpeechLang) { mutableStateOf(settings.preferredSpeechLang.ifBlank { "auto" }) }
+                    var onbKey by remember { mutableStateOf("") }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = LoomPalette.Gold.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, LoomPalette.Gold.copy(alpha = 0.32f)),
-                        modifier = Modifier.fillMaxWidth().loomPressable(onClick = onOpenSettings),
+                        shape = RoundedCornerShape(16.dp),
+                        color = LoomPalette.CardMatte,
+                        border = BorderStroke(1.dp, LoomPalette.Gold.copy(alpha = 0.28f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(9.dp),
                         ) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Add your Gemini API key in Settings to unlock HD Neural voice.",
-                                fontSize = 11.5.sp,
-                                color = LoomPalette.GoldBright,
-                                modifier = Modifier.weight(1f),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "QUICK SETUP · 3 STEPS",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp,
+                                    color = LoomPalette.GoldBright,
+                                )
+                                Text(
+                                    "Full Settings",
+                                    fontSize = 11.sp,
+                                    color = LoomPalette.TextSecondary,
+                                    modifier = Modifier.clickable(onClick = onOpenSettings),
+                                )
+                            }
+                            OutlinedTextField(
+                                value = onbName,
+                                onValueChange = { onbName = it },
+                                placeholder = { Text("1. Your name (e.g. Subbu)", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = LoomPalette.GoldBright,
+                                    unfocusedBorderColor = LoomPalette.Hairline,
+                                    focusedTextColor = LoomPalette.TextPrimary,
+                                    unfocusedTextColor = LoomPalette.TextPrimary,
+                                ),
                             )
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(16.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf("auto" to "Auto", "te-IN" to "తెలుగు", "hi-IN" to "हिन्दी", "en-IN" to "English").forEach { (code, label) ->
+                                    val selected = onbLang == code
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) LoomPalette.Gold.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.04f),
+                                        border = BorderStroke(1.dp, if (selected) LoomPalette.GoldBright else LoomPalette.Hairline),
+                                        modifier = Modifier.weight(1f).clickable { onbLang = code },
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) LoomPalette.GoldBright else LoomPalette.TextSecondary,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedTextField(
+                                value = onbKey,
+                                onValueChange = { onbKey = it },
+                                placeholder = { Text("3. Paste Gemini API key (AIza...)", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = LoomPalette.Aqua,
+                                    unfocusedBorderColor = LoomPalette.Hairline,
+                                    focusedTextColor = LoomPalette.TextPrimary,
+                                    unfocusedTextColor = LoomPalette.TextPrimary,
+                                ),
+                            )
+                            Button(
+                                onClick = { onSaveOnboarding(onbName, onbLang, onbKey) },
+                                enabled = onbKey.trim().length >= 12 || onbName.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = LoomPalette.GoldBright, contentColor = LoomPalette.AbyssalBg),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Save & Unlock HD Voice", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
                         }
                     }
                 }
@@ -1032,7 +1200,13 @@ private fun HomeTab(
     if (showSnapSheet) {
         SnapExplainSheet(
             preferredLanguage = settings.preferredSpeechLang,
-            onDismiss = { showSnapSheet = false },
+            initialSharedText = sharedTextForSheet,
+            initialSharedImageUri = sharedImageForSheet,
+            onDismiss = {
+                showSnapSheet = false
+                sharedTextForSheet = null
+                sharedImageForSheet = null
+            },
             onReadInEarbuds = { text -> onReadInEarbuds(text) },
         )
     }
@@ -1859,6 +2033,16 @@ private fun DiagnosticsTab(
                 fontSize = 11.sp,
                 color = LoomPalette.TextSecondary,
             )
+            HorizontalDivider(color = LoomPalette.Hairline)
+            Text("Share Redacted Debug Log", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text(
+                "API keys, OTPs, PINs, card numbers, and IDs are automatically stripped before sharing.",
+                fontSize = 11.sp,
+                color = LoomPalette.TextSecondary,
+            )
+            OutlinedButton(onClick = { CheviLogger.shareRedactedLog(ctx) }) {
+                Text("Share Debug Log (.txt)", fontSize = 12.sp, color = LoomPalette.Aqua)
+            }
         }
     }
 }
@@ -2055,6 +2239,54 @@ private fun ProfileTab(
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+
+        LoomGlassCard {
+            val exportLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/json"),
+            ) { uri ->
+                if (uri != null) {
+                    val res = LoomBackupManager.exportToUri(ctx, uri)
+                    Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
+                }
+            }
+            val importLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri != null) {
+                    val res = LoomBackupManager.importFromUri(ctx, uri)
+                    factCount = memDb.countFacts()
+                    Toast.makeText(ctx, res.message, Toast.LENGTH_LONG).show()
+                }
+            }
+            Text("Backup & Restore (Local JSON)", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Export or restore memories, tasks, notes, reminders, Learn progress & Interview history. API keys are never included.",
+                fontSize = 12.sp,
+                color = LoomPalette.TextSecondary,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("loom-backup.json") },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Export JSON", fontSize = 12.sp, color = LoomPalette.GoldBright)
+                }
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Import JSON", fontSize = 12.sp, color = LoomPalette.Aqua)
+                }
+            }
+            HorizontalDivider(color = LoomPalette.Hairline)
+            Text("Privacy & Data Notice", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+            Text(
+                "All personal memories, logs, and encrypted API keys stay on this device (Android allowBackup=false). Audio and images are sent directly to your configured AI provider only when you invoke them. Banking, UPI, and password manager screens are automatically blocked.",
+                fontSize = 11.sp,
+                color = LoomPalette.TextSecondary,
+                lineHeight = 16.sp,
+            )
         }
 
         LoomGlassCard {

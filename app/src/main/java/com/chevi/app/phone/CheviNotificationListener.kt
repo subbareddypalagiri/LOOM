@@ -30,8 +30,14 @@ data class CapturedNotification(
  */
 object NotificationCache {
     private const val MAX_ITEMS = 30
+    private const val PREFS_NAME = "loom_notif_cache"
+    private const val KEY_ITEMS = "recent_items_json"
     private val lock = Any()
     private val items = ArrayDeque<CapturedNotification>(MAX_ITEMS)
+    @Volatile
+    private var appContext: Context? = null
+    @Volatile
+    private var hydrated = false
 
     @Volatile
     var lastCallerName: String? = null
@@ -41,12 +47,77 @@ object NotificationCache {
     var lastCallerUpdatedMs: Long = 0L
         private set
 
-    fun record(item: CapturedNotification) {
+    fun initPersistence(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (hydrated) return
         synchronized(lock) {
+            if (hydrated) return
+            hydrated = true
+            val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_ITEMS, "").orEmpty()
+            val restored = deserializeItems(raw)
+            if (items.isEmpty() && restored.isNotEmpty()) {
+                restored.take(MAX_ITEMS).forEach { items.addLast(it) }
+            }
+        }
+    }
+
+    fun record(item: CapturedNotification) {
+        val snapshot = synchronized(lock) {
             items.removeAll { it.key == item.key }
             if (items.size >= MAX_ITEMS) items.removeLast()
             items.addFirst(item)
+            items.toList()
         }
+        persistSnapshot(snapshot)
+    }
+
+    private fun persistSnapshot(snapshot: List<CapturedNotification>) {
+        val ctx = appContext ?: return
+        runCatching {
+            val json = serializeItems(snapshot.take(MAX_ITEMS))
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_ITEMS, json).apply()
+        }
+    }
+
+    fun serializeItems(list: List<CapturedNotification>): String {
+        val arr = org.json.JSONArray()
+        list.take(MAX_ITEMS).forEach { n ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("key", n.key)
+                    .put("pkg", n.packageName)
+                    .put("app", n.appLabel)
+                    .put("sender", n.sender)
+                    .put("msg", n.message.take(300))
+                    .put("ts", n.timestampMs),
+            )
+        }
+        return arr.toString()
+    }
+
+    fun deserializeItems(rawJson: String): List<CapturedNotification> {
+        if (rawJson.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(rawJson)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val sender = o.optString("sender").trim()
+                val msg = o.optString("msg").trim()
+                if (sender.isBlank() && msg.isBlank()) return@mapNotNull null
+                CapturedNotification(
+                    key = o.optString("key"),
+                    packageName = o.optString("pkg"),
+                    appLabel = o.optString("app", "Message"),
+                    sender = sender,
+                    message = msg,
+                    timestampMs = o.optLong("ts", 0L),
+                    replyAction = null,
+                    remoteInput = null,
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun clearReplyAction(key: String) {
@@ -131,8 +202,14 @@ object NotificationCache {
  * caller-name announcement, and hands-free quick replies.
  */
 class CheviNotificationListener : NotificationListenerService() {
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        NotificationCache.initPersistence(this)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
+        NotificationCache.initPersistence(this)
         val pkg = sbn.packageName.orEmpty()
         if (pkg == packageName) return
         val notif = sbn.notification ?: return

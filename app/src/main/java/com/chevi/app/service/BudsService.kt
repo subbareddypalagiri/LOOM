@@ -730,6 +730,23 @@ class BudsService : Service() {
                             }
                         }
 
+                        is LiveServerEvent.ToolCallCancellation -> {
+                            CheviLogger.w("BudsService", "Live tool call cancelled by server: ${ev.ids.joinToString()}")
+                            activeTurnJob?.cancel()
+                            activeTurnJob = null
+                        }
+
+                        is LiveServerEvent.GoAway -> {
+                            CheviLogger.w("BudsService", "Gemini Live GoAway received (${ev.timeLeft}); session will close soon")
+                            updateState { it.copy(partialUserText = "Session expiring soon — tap Live to resume") }
+                        }
+
+                        is LiveServerEvent.SessionResumptionUpdate -> {
+                            if (ev.resumable && ev.handle.isNotBlank()) {
+                                CheviLogger.i("BudsService", "Live session resumption handle refreshed")
+                            }
+                        }
+
                         is LiveServerEvent.ClosedOrError -> {
                             isLessonStreamActive = false
                             com.chevi.app.learn.LearnStore.get(this@BudsService).finalizeLiveTranscript(interrupted = true)
@@ -1482,7 +1499,7 @@ class BudsService : Service() {
                     this,
                     NOTIF_ID,
                     notif,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
             } else {
                 startForeground(NOTIF_ID, notif)

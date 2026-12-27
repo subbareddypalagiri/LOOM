@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="live_call"
+        android:enabled="true"
+        android:icon="@drawable/ic_chevi_mic"
+        android:shortcutShortLabel="@string/shortcut_live_short"
+        android:shortcutLongLabel="@string/shortcut_live_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chevi.app"
+            android:targetClass="com.chevi.app.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="live_call" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="catch_up"
+        android:enabled="true"
+        android:icon="@drawable/ic_loom_mono"
+        android:shortcutShortLabel="@string/shortcut_catchup_short"
+        android:shortcutLongLabel="@string/shortcut_catchup_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chevi.app"
+            android:targetClass="com.chevi.app.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="catch_up" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="snap_read"
+        android:enabled="true"
+        android:icon="@drawable/ic_loom_mono"
+        android:shortcutShortLabel="@string/shortcut_snap_short"
+        android:shortcutLongLabel="@string/shortcut_snap_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chevi.app"
+            android:targetClass="com.chevi.app.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="snap_read" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="speak_coach"
+        android:enabled="true"
+        android:icon="@drawable/ic_chevi_mic"
+        android:shortcutShortLabel="@string/shortcut_speak_short"
+        android:shortcutLongLabel="@string/shortcut_speak_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.chevi.app"
+            android:targetClass="com.chevi.app.ui.MainActivity">
+            <extra android:name="shortcut_action" android:value="speak_coach" />
+        </intent>
+    </shortcut>
+</shortcuts>

@@ -1658,6 +1658,14 @@ class LearnStore private constructor(context: Context) {
     })
     val state: StateFlow<LearnBoardState> = _state.asStateFlow()
 
+    fun reloadFromPrefs() {
+        synchronized(stateLock) {
+            val loaded = load()
+            boardRevisionSeq = loaded.boardRevision
+            _state.value = loaded
+        }
+    }
+
     fun setPreferredLanguage(lang: String) {
         val clean = lang.trim().ifBlank { "Telugu" }
         updateAndSave { it.copy(preferredLanguage = clean) }

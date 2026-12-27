@@ -2,6 +2,8 @@ package com.chevi.app
 
 import com.chevi.app.brain.AutoStepCommand
 import com.chevi.app.brain.AutonomousAgentRunner
+import com.chevi.app.brain.GeminiLiveProtocol
+import com.chevi.app.brain.LiveServerEvent
 import com.chevi.app.brain.MeetingNotesHelper
 import com.chevi.app.brain.VisionEyeHelper
 import com.chevi.app.data.ExpenseEntry
@@ -18,9 +20,12 @@ import com.chevi.app.tools.ToolRegistry
 import com.chevi.app.tools.VoicePowerTools
 import com.chevi.app.trigger.ShakeStateMachine
 import com.chevi.app.trigger.WakeAndShakeEngine
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -811,5 +816,74 @@ class Phase3UnitTests {
         assertTrue(msg.contains("Ramesh"))
         assertTrue(msg.contains("Meeting at 5 PM"))
         assertTrue(msg.contains("Pay rent"))
+    }
+
+    @Test
+    fun resilience_geminiLiveResumptionAndBackupAndNotifCacheRoundTrip() {
+        // 1. Gemini Live setup includes sessionResumption handle when provided
+        val setupWithHandle = GeminiLiveProtocol.buildSetupJson(
+            model = "gemini-2.5-flash-native-audio-preview-12-2025",
+            voiceName = "Puck",
+            systemPrompt = "Be concise",
+            tools = JSONArray(),
+            resumptionHandle = "resume_tok_abc",
+        )
+        val handle = setupWithHandle.getJSONObject("setup").getJSONObject("sessionResumption").optString("handle")
+        assertEquals("resume_tok_abc", handle)
+
+        // 2. Parse goAway, sessionResumptionUpdate, and toolCallCancellation frames
+        val goAwayEvents = GeminiLiveProtocol.parseServerMessage(
+            """{"goAway":{"timeLeft":"30s"}}""",
+            decodeBase64 = { ByteArray(0) },
+        )
+        assertTrue(goAwayEvents.any { it is LiveServerEvent.GoAway && it.timeLeft == "30s" })
+
+        val sruEvents = GeminiLiveProtocol.parseServerMessage(
+            """{"sessionResumptionUpdate":{"newHandle":"h_next_123","resumable":true}}""",
+            decodeBase64 = { ByteArray(0) },
+        )
+        assertTrue(sruEvents.any { it is LiveServerEvent.SessionResumptionUpdate && it.handle == "h_next_123" && it.resumable })
+
+        val cancelEvents = GeminiLiveProtocol.parseServerMessage(
+            """{"toolCallCancellation":{"ids":["call_1","call_2"]}}""",
+            decodeBase64 = { ByteArray(0) },
+        )
+        val cancel = cancelEvents.filterIsInstance<LiveServerEvent.ToolCallCancellation>().firstOrNull()
+        assertEquals(listOf("call_1", "call_2"), cancel?.ids)
+
+        // 3. LoomBackupCodec round-trip & secret exclusion
+        val backupJson = com.chevi.app.data.LoomBackupCodec.buildBackupJson(
+            facts = listOf(com.chevi.app.data.FriendFact(1L, "note", "bike_parked", "B2 Pillar 4", 100L)),
+            tasks = listOf(com.chevi.app.data.UserTask(1L, "Pay internet bill", "general", false, 200L)),
+            people = listOf(com.chevi.app.data.PersonNote(1L, "Ravi", "friend", "Trip plan", 300L)),
+            journals = listOf(com.chevi.app.data.JournalEntry(1L, "good", "Finished project", 400L)),
+            notes = listOf(com.chevi.app.data.QuickNote("n1", "Gate code later", 500L)),
+            reminders = listOf(com.chevi.app.data.LocalReminder("r1", "Call mom", 9_999_999L, null, false)),
+            learnStateJson = """{"courseTitle":"Java"}""",
+            interviewCvJson = """{"name":"Subbu"}""",
+            interviewHistoryJson = "[]",
+            interviewRounds = 8,
+            interviewLanguage = "Telugu",
+        )
+        assertFalse(backupJson.contains("debugApiKey"))
+        assertFalse(backupJson.contains("AIza"))
+        val parsed = com.chevi.app.data.LoomBackupCodec.parseBackupJson(backupJson)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.facts.size)
+        assertEquals("B2 Pillar 4", parsed.facts.first().third)
+        assertEquals(8, parsed.interviewRounds)
+        assertEquals("Telugu", parsed.interviewLanguage)
+        assertEquals("Java", JSONObject(parsed.learnStateJson).getString("courseTitle"))
+
+        // 4. NotificationCache persistence drops PendingIntent/RemoteInput cleanly
+        val serialized = com.chevi.app.phone.NotificationCache.serializeItems(
+            listOf(com.chevi.app.phone.CapturedNotification("k1", "com.whatsapp", "WhatsApp", "Anu", "Reach by 7?", 1234L)),
+        )
+        val restored = com.chevi.app.phone.NotificationCache.deserializeItems(serialized)
+        assertEquals(1, restored.size)
+        assertEquals("Anu", restored.first().sender)
+        assertEquals("Reach by 7?", restored.first().message)
+        assertNull(restored.first().replyAction)
+        assertNull(restored.first().remoteInput)
     }
 }

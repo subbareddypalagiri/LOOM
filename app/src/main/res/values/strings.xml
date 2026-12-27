@@ -3,4 +3,12 @@
     <string name="widget_label">Talk to Loom</string>
     <string name="tile_label">Talk to Loom</string>
     <string name="accessibility_service_desc">Lets Loom open apps reliably, scroll feeds/reels, tap on-screen buttons, switch camera, and control apps hands-free by voice. Never reads passwords or banking PINs.</string>
+    <string name="shortcut_live_short">Live Call</string>
+    <string name="shortcut_live_long">Start Loom Live Call</string>
+    <string name="shortcut_catchup_short">Catch-Up</string>
+    <string name="shortcut_catchup_long">What did I miss?</string>
+    <string name="shortcut_snap_short">Snap &amp; Read</string>
+    <string name="shortcut_snap_long">Snap anything and explain</string>
+    <string name="shortcut_speak_short">Speak Coach</string>
+    <string name="shortcut_speak_long">Practice spoken English</string>
 </resources>

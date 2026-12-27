@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MarkChatUnread
@@ -64,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -199,7 +201,10 @@ fun CatchUpSheet(
 ) {
     val ctx = LocalContext.current
     val memDb = remember { FriendMemoryDb.get(ctx) }
-    var notifications by remember { mutableStateOf(NotificationCache.recent("all", limit = 10)) }
+    var notifications by remember {
+        NotificationCache.initPersistence(ctx)
+        mutableStateOf(NotificationCache.recent("all", limit = 10))
+    }
     val tasks = remember { memDb.listTasks(includeCompleted = false, limit = 8) }
     val notifEnabled = remember { NotificationCache.isListenerEnabled(ctx) }
     var replyingKey by remember { mutableStateOf<String?>(null) }
@@ -561,13 +566,26 @@ fun SpeakingCoachSheet(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("MORE CONFIDENT VERSION", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Emerald)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.clickable { onReadAloud(improvedText) },
-                            ) {
-                                Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(14.dp))
-                                Text("Hear It", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable {
+                                        FriendMemoryDb.get(ctx).rememberFact("english", "Coach: ${scenario.first}", improvedText)
+                                        Toast.makeText(ctx, "Saved to Memory Vault", Toast.LENGTH_SHORT).show()
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
+                                    Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable { onReadAloud(improvedText) },
+                                ) {
+                                    Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(14.dp))
+                                    Text("Hear It", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                                }
                             }
                         }
                         Text(improvedText, fontSize = 13.5.sp, color = LoomPalette.TextPrimary, lineHeight = 20.sp)
@@ -620,6 +638,8 @@ private suspend fun callCoachingLlm(ctx: Context, prompt: String): Pair<String, 
 @Composable
 fun SnapExplainSheet(
     preferredLanguage: String,
+    initialSharedText: String? = null,
+    initialSharedImageUri: android.net.Uri? = null,
     onDismiss: () -> Unit,
     onReadInEarbuds: (String) -> Unit,
 ) {
@@ -629,6 +649,7 @@ fun SnapExplainSheet(
     var loading by remember { mutableStateOf(false) }
     var explanation by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf("") }
+    var sharedText by remember(initialSharedText) { mutableStateOf(initialSharedText?.trim().orEmpty()) }
 
     fun explainBitmap(bmp: Bitmap) {
         loading = true
@@ -641,6 +662,36 @@ fun SnapExplainSheet(
             }
             loading = false
             if (res.isNotBlank()) explanation = res else errorMsg = err.orEmpty()
+        }
+    }
+
+    fun explainSharedTextContent(text: String) {
+        if (text.isBlank()) return
+        loading = true
+        explanation = ""
+        errorMsg = ""
+        scope.launch {
+            val lang = if (preferredLanguage.isBlank() || preferredLanguage == "auto") "simple English" else preferredLanguage
+            val (res, err) = withContext(Dispatchers.IO) {
+                callTextExplainLlm(ctx, text, lang, questionHint)
+            }
+            loading = false
+            if (res.isNotBlank()) explanation = res else errorMsg = err.orEmpty()
+        }
+    }
+
+    LaunchedEffect(initialSharedImageUri) {
+        val uri = initialSharedImageUri ?: return@LaunchedEffect
+        val bmp = withContext(Dispatchers.IO) {
+            runCatching { ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } }.getOrNull()
+        }
+        if (bmp != null) explainBitmap(bmp) else errorMsg = "Couldn't open shared image."
+    }
+
+    LaunchedEffect(initialSharedText) {
+        val txt = initialSharedText?.trim().orEmpty()
+        if (txt.isNotBlank() && initialSharedImageUri == null) {
+            explainSharedTextContent(txt)
         }
     }
 
@@ -714,6 +765,20 @@ fun SnapExplainSheet(
                 }
             }
 
+            if (sharedText.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White.copy(alpha = 0.04f),
+                    border = BorderStroke(1.dp, LoomPalette.Aqua.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("SHARED TO LOOM", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                        Text(sharedText.take(260), fontSize = 12.sp, color = LoomPalette.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
             if (loading) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 8.dp)) {
                     CircularProgressIndicator(strokeWidth = 2.dp, color = LoomPalette.GoldBright, modifier = Modifier.size(18.dp))
@@ -733,13 +798,27 @@ fun SnapExplainSheet(
                     Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("PLAIN SUMMARY", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Emerald)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.clickable { onReadInEarbuds(explanation) },
-                            ) {
-                                Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(14.dp))
-                                Text("Read in Buds", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable {
+                                        val label = questionHint.trim().ifBlank { "Snap Summary" }
+                                        FriendMemoryDb.get(ctx).rememberFact("snap", label, explanation.take(400))
+                                        Toast.makeText(ctx, "Saved to Memory Vault", Toast.LENGTH_SHORT).show()
+                                    },
+                                ) {
+                                    Icon(Icons.Rounded.Bookmark, contentDescription = null, tint = LoomPalette.Aqua, modifier = Modifier.size(14.dp))
+                                    Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.Aqua)
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.clickable { onReadInEarbuds(explanation) },
+                                ) {
+                                    Icon(Icons.Rounded.Headphones, contentDescription = null, tint = LoomPalette.GoldBright, modifier = Modifier.size(14.dp))
+                                    Text("Read in Buds", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldBright)
+                                }
                             }
                         }
                         Text(explanation, fontSize = 13.5.sp, color = LoomPalette.TextPrimary, lineHeight = 20.sp)
@@ -749,6 +828,42 @@ fun SnapExplainSheet(
             Spacer(Modifier.navigationBarsPadding().height(16.dp))
         }
     }
+}
+
+private suspend fun callTextExplainLlm(
+    ctx: Context,
+    text: String,
+    language: String,
+    questionHint: String,
+): Pair<String, String?> {
+    val settings = SettingsStore.get(ctx).current()
+    val usage = UsageTracker.get(ctx).usage.value
+    val reqCtx = LlmRequestContext(usage.clientId, usage.voiceSeconds, usage.requests)
+    val prompt = buildString {
+        append("Summarize and explain this shared text clearly in super-simple $language for listening in earbuds. ")
+        append("Start with a 1-sentence takeaway, then 2-4 crisp bullet points and any action/deadline.\n")
+        if (questionHint.isNotBlank()) append("User question: $questionHint\n")
+        append("\nText:\n${text.take(4000)}")
+    }
+    val sb = StringBuilder()
+    var err: String? = null
+    runCatching {
+        RoutingLlmClient().streamTurn(
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", prompt)),
+            systemPrompt = "You are Loom, a helpful everyday voice companion. Keep explanations clear, warm, and jargon-free.",
+            tools = JSONArray(),
+            settings = settings,
+            requestContext = reqCtx,
+        ).collect { ev ->
+            when (ev) {
+                is LlmStreamEvent.TextDelta -> sb.append(ev.text)
+                is LlmStreamEvent.Error -> err = ev.message
+                else -> Unit
+            }
+        }
+    }.onFailure { err = it.message }
+    val out = sb.toString().trim()
+    return if (out.isNotBlank()) out to null else "" to (err ?: "Check internet / API key in Settings.")
 }
 
 private fun callSnapExplainVision(
@@ -840,6 +955,8 @@ fun MemoryVaultSheet(
     var query by remember { mutableStateOf("") }
     var newKey by remember { mutableStateOf("") }
     var newVal by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<Long?>(null) }
+    var editingCategory by remember { mutableStateOf("note") }
     var facts by remember { mutableStateOf(memDb.searchFacts("", limit = 40)) }
 
     ModalBottomSheet(
@@ -868,7 +985,28 @@ fun MemoryVaultSheet(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("SAVE A QUICK NOTE", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = LoomPalette.GoldMuted)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (editingId != null) "EDIT SAVED NOTE" else "SAVE A QUICK NOTE",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (editingId != null) LoomPalette.GoldBright else LoomPalette.GoldMuted,
+                        )
+                        if (editingId != null) {
+                            Text(
+                                "Cancel",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LoomPalette.TextSecondary,
+                                modifier = Modifier.clickable {
+                                    editingId = null
+                                    editingCategory = "note"
+                                    newKey = ""
+                                    newVal = ""
+                                },
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = newKey,
                         onValueChange = { newKey = it },
@@ -901,11 +1039,15 @@ fun MemoryVaultSheet(
                         Button(
                             onClick = {
                                 if (newKey.isNotBlank() && newVal.isNotBlank()) {
-                                    memDb.rememberFact("note", newKey.trim(), newVal.trim())
+                                    val prevId = editingId
+                                    if (prevId != null) memDb.deleteFactById(prevId)
+                                    memDb.rememberFact(editingCategory, newKey.trim(), newVal.trim())
                                     facts = memDb.searchFacts(query, limit = 40)
                                     newKey = ""
                                     newVal = ""
-                                    Toast.makeText(ctx, "Saved to Memory Vault", Toast.LENGTH_SHORT).show()
+                                    editingId = null
+                                    editingCategory = "note"
+                                    Toast.makeText(ctx, if (prevId != null) "Updated in Vault" else "Saved to Memory Vault", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             enabled = newKey.isNotBlank() && newVal.isNotBlank(),
@@ -913,7 +1055,7 @@ fun MemoryVaultSheet(
                             shape = CircleShape,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "Save", modifier = Modifier.size(16.dp))
+                            Icon(if (editingId != null) Icons.Rounded.Check else Icons.Rounded.Add, contentDescription = "Save", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -958,6 +1100,22 @@ fun MemoryVaultSheet(
                         }
                         IconButton(
                             onClick = {
+                                editingId = f.id
+                                editingCategory = f.category
+                                newKey = f.key.replace('_', ' ')
+                                newVal = f.value
+                            },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "Edit note", tint = LoomPalette.Aqua, modifier = Modifier.size(16.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (editingId == f.id) {
+                                    editingId = null
+                                    newKey = ""
+                                    newVal = ""
+                                }
                                 memDb.deleteFactById(f.id)
                                 facts = memDb.searchFacts(query, limit = 40)
                             },

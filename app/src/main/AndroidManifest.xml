@@ -14,7 +14,9 @@
     <!-- Foreground service (Android 14 requires specific FGS type permission) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Tool permissions: requested just-in-time when the user uses calling, DND, or alarms -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
@@ -79,6 +81,19 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- Digital assistant / earbud long-press / power-button assist entry point -->
@@ -101,7 +116,7 @@
         <service
             android:name=".service.BudsService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|mediaPlayback" />
 
         <!-- Media button receiver so earbud play/pause taps can reach Chevi -->
         <receiver
@@ -194,6 +209,16 @@
         <receiver
             android:name=".phone.ReminderReceiver"
             android:exported="false" />
+
+        <!-- Re-schedules saved timed reminders after reboot or app upgrade -->
+        <receiver
+            android:name=".phone.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Headless 1-shot camera frame capture for Live Vision -->
         <activity

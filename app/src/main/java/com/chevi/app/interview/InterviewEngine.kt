@@ -1079,7 +1079,7 @@ class InterviewStore private constructor(context: Context) {
         val gap = if (cv.isPresent) InterviewParsers.analyzeCvGap(cv, CompanyRubricsCatalog.byId(companyId)) else null
         val savedRounds = prefs.getInt(KEY_TOTAL_ROUNDS, 6).coerceIn(3, 12)
         val savedLang = prefs.getString(KEY_LANG, "English").orEmpty().ifBlank { "English" }
-        return InterviewUiState(
+        val base = InterviewUiState(
             selectedCompanyId = companyId,
             totalRounds = savedRounds,
             preferredLanguage = savedLang,
@@ -1087,6 +1087,11 @@ class InterviewStore private constructor(context: Context) {
             cvGapReport = gap,
             history = readHistoryFromPrefs(),
         )
+        return restoreActiveSession(base)
+    }
+
+    fun reloadFromPrefs() {
+        _state.value = buildInitialState()
     }
 
     // --- Navigation & configuration ---
@@ -1338,6 +1343,7 @@ class InterviewStore private constructor(context: Context) {
                     activeError = "",
                 )
             }
+            saveActiveSession()
         }
     }
 
@@ -1349,6 +1355,7 @@ class InterviewStore private constructor(context: Context) {
             updated[lastIdx] = updated[lastIdx].copy(usedHint = true)
             cur.copy(exchanges = updated, hintRevealedForCurrent = true)
         }
+        saveActiveSession()
     }
 
     fun submitAnswer(answer: String, codeAnswer: String = "") {
@@ -1426,12 +1433,14 @@ class InterviewStore private constructor(context: Context) {
                         hintRevealedForCurrent = false,
                     )
                 }
+                saveActiveSession()
                 return@launch
             }
 
             // If all primary rounds completed, transition directly to final scorecard
             if (primaryRoundsDone >= snap.totalRounds) {
                 _state.update { it.copy(exchanges = gradedList) }
+                saveActiveSession()
                 generateAndPersistScorecard(snap.copy(exchanges = gradedList), company)
                 return@launch
             }
@@ -1451,6 +1460,7 @@ class InterviewStore private constructor(context: Context) {
                         activeError = nextErr,
                     )
                 }
+                saveActiveSession()
                 return@launch
             }
 
@@ -1465,6 +1475,7 @@ class InterviewStore private constructor(context: Context) {
                     activeError = "",
                 )
             }
+            saveActiveSession()
         }
     }
 
@@ -1535,6 +1546,7 @@ class InterviewStore private constructor(context: Context) {
         )
         val updatedHistory = (listOf(record) + _state.value.history).take(MAX_HISTORY)
         saveHistory(updatedHistory)
+        clearActiveSession()
 
         _state.update {
             it.copy(
@@ -1549,6 +1561,7 @@ class InterviewStore private constructor(context: Context) {
     }
 
     fun resetSession() {
+        clearActiveSession()
         _state.update {
             it.copy(
                 screen = InterviewScreen.HUB,
@@ -2008,11 +2021,104 @@ class InterviewStore private constructor(context: Context) {
         }.getOrDefault(emptyList())
     }
 
+    private fun saveActiveSession() {
+        val snap = _state.value
+        if (snap.screen != InterviewScreen.ROOM || snap.exchanges.isEmpty()) {
+            clearActiveSession()
+            return
+        }
+        runCatching {
+            val exArr = JSONArray()
+            snap.exchanges.take(25).forEach { ex ->
+                exArr.put(
+                    JSONObject()
+                        .put("round_number", ex.roundNumber)
+                        .put("round_label", ex.roundLabel)
+                        .put("topic_tag", ex.topicTag)
+                        .put("is_follow_up", ex.isFollowUp)
+                        .put("question", ex.question)
+                        .put("hint", ex.hint)
+                        .put("user_answer", ex.userAnswer)
+                        .put("code_answer", ex.codeAnswer)
+                        .put("used_hint", ex.usedHint)
+                        .put("score", ex.scoreOutOf10 ?: -1)
+                        .put("nailed", ex.nailed)
+                        .put("missing", ex.missing)
+                        .put("ideal_answer", ex.idealAnswer),
+                )
+            }
+            val root = JSONObject()
+                .put("kind", snap.kind.name)
+                .put("company_id", snap.selectedCompanyId)
+                .put("subjects", JSONArray(snap.selectedSubjects.toList()))
+                .put("mode", snap.mode.name)
+                .put("difficulty", snap.difficulty.name)
+                .put("total_rounds", snap.totalRounds)
+                .put("language", snap.preferredLanguage)
+                .put("hint_revealed", snap.hintRevealedForCurrent)
+                .put("exchanges", exArr)
+            prefs.edit().putString(KEY_ACTIVE_SESSION, root.toString()).apply()
+        }.onFailure { err ->
+            CheviLogger.w(TAG, "Failed saving active interview session", err)
+        }
+    }
+
+    private fun clearActiveSession() {
+        prefs.edit().remove(KEY_ACTIVE_SESSION).apply()
+    }
+
+    private fun restoreActiveSession(base: InterviewUiState): InterviewUiState {
+        val raw = prefs.getString(KEY_ACTIVE_SESSION, null)?.takeIf { it.isNotBlank() } ?: return base
+        return runCatching {
+            val o = JSONObject(raw)
+            val exArr = o.optJSONArray("exchanges") ?: return base
+            val exchanges = (0 until exArr.length()).mapNotNull { idx ->
+                val eo = exArr.optJSONObject(idx) ?: return@mapNotNull null
+                val q = eo.optString("question", "").trim()
+                if (q.isBlank()) return@mapNotNull null
+                InterviewExchange(
+                    roundNumber = eo.optInt("round_number", idx + 1),
+                    roundLabel = eo.optString("round_label", "Round ${idx + 1}"),
+                    topicTag = eo.optString("topic_tag", "Technical"),
+                    isFollowUp = eo.optBoolean("is_follow_up", false),
+                    question = q,
+                    hint = eo.optString("hint", ""),
+                    userAnswer = eo.optString("user_answer", ""),
+                    codeAnswer = eo.optString("code_answer", ""),
+                    usedHint = eo.optBoolean("used_hint", false),
+                    scoreOutOf10 = eo.optInt("score", -1).takeIf { it in 0..10 },
+                    nailed = eo.optString("nailed", ""),
+                    missing = eo.optString("missing", ""),
+                    idealAnswer = eo.optString("ideal_answer", ""),
+                )
+            }
+            if (exchanges.isEmpty()) return base
+            val companyId = o.optString("company_id", base.selectedCompanyId)
+            val subArr = o.optJSONArray("subjects") ?: JSONArray()
+            val subjects = (0 until subArr.length()).mapNotNull { subArr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            val gap = if (base.cvProfile.isPresent) InterviewParsers.analyzeCvGap(base.cvProfile, CompanyRubricsCatalog.byId(companyId)) else null
+            base.copy(
+                screen = InterviewScreen.ROOM,
+                kind = runCatching { InterviewKind.valueOf(o.optString("kind", "")) }.getOrDefault(base.kind),
+                selectedCompanyId = companyId,
+                cvGapReport = gap,
+                selectedSubjects = if (subjects.isNotEmpty()) subjects else base.selectedSubjects,
+                mode = runCatching { InterviewMode.valueOf(o.optString("mode", "")) }.getOrDefault(base.mode),
+                difficulty = runCatching { InterviewDifficulty.valueOf(o.optString("difficulty", "")) }.getOrDefault(base.difficulty),
+                totalRounds = o.optInt("total_rounds", base.totalRounds).coerceIn(3, 12),
+                preferredLanguage = o.optString("language", base.preferredLanguage).ifBlank { base.preferredLanguage },
+                hintRevealedForCurrent = o.optBoolean("hint_revealed", false),
+                exchanges = exchanges,
+            )
+        }.getOrDefault(base)
+    }
+
     companion object {
         private const val TAG = "InterviewStore"
         private const val PREFS_NAME = "loom_interview_store"
         private const val KEY_CV_PROFILE = "cv_profile_json"
         private const val KEY_HISTORY = "interview_history_json"
+        private const val KEY_ACTIVE_SESSION = "active_session_json"
         private const val KEY_TOTAL_ROUNDS = "interview_total_rounds"
         private const val KEY_LANG = "interview_language"
         private const val MAX_HISTORY = 30

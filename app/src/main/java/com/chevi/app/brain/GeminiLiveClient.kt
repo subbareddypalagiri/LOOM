@@ -20,6 +20,9 @@ sealed interface LiveServerEvent {
     data object Interrupted : LiveServerEvent
     data object TurnComplete : LiveServerEvent
     data class ToolCall(val id: String, val name: String, val args: JSONObject) : LiveServerEvent
+    data class ToolCallCancellation(val ids: List<String>) : LiveServerEvent
+    data class GoAway(val timeLeft: String) : LiveServerEvent
+    data class SessionResumptionUpdate(val handle: String, val resumable: Boolean) : LiveServerEvent
     data class ClosedOrError(val reason: String, val isError: Boolean) : LiveServerEvent
 }
 
@@ -32,6 +35,7 @@ object GeminiLiveProtocol {
         voiceName: String,
         systemPrompt: String,
         tools: JSONArray,
+        resumptionHandle: String? = null,
     ): JSONObject {
         val fullModel = if (model.startsWith("models/")) model else "models/$model"
         val functionDeclarations = JSONArray()
@@ -81,6 +85,11 @@ object GeminiLiveProtocol {
         if (functionDeclarations.length() > 0) {
             setup.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functionDeclarations)))
         }
+        val resumption = JSONObject()
+        if (!resumptionHandle.isNullOrBlank()) {
+            resumption.put("handle", resumptionHandle)
+        }
+        setup.put("sessionResumption", resumption)
         return JSONObject().put("setup", setup)
     }
 
@@ -179,6 +188,23 @@ object GeminiLiveProtocol {
                 }
             }
         }
+        root.optJSONObject("toolCallCancellation")?.optJSONArray("ids")?.let { idsArr ->
+            val ids = (0 until idsArr.length()).mapNotNull { idsArr.optString(it).takeIf { s -> s.isNotBlank() } }
+            if (ids.isNotEmpty()) {
+                events.add(LiveServerEvent.ToolCallCancellation(ids))
+            }
+        }
+        root.optJSONObject("goAway")?.let { go ->
+            val timeLeft = go.optString("timeLeft", "").trim()
+            events.add(LiveServerEvent.GoAway(timeLeft))
+        }
+        root.optJSONObject("sessionResumptionUpdate")?.let { sru ->
+            val handle = sru.optString("newHandle", "").trim()
+            val resumable = sru.optBoolean("resumable", handle.isNotBlank())
+            if (handle.isNotBlank() || !resumable) {
+                events.add(LiveServerEvent.SessionResumptionUpdate(handle, resumable))
+            }
+        }
         return events
     }
 }
@@ -200,12 +226,17 @@ class GeminiLiveClient {
     @Volatile
     private var setupConfirmed = false
 
+    @Volatile
+    var lastResumptionHandle: String? = null
+        private set
+
     fun connect(
         apiKey: String,
         model: String,
         voiceName: String,
         systemPrompt: String,
         tools: JSONArray,
+        resumptionHandle: String? = null,
         onEvent: (LiveServerEvent) -> Unit,
     ) {
         val prevSocket = activeSocket
@@ -235,8 +266,11 @@ class GeminiLiveClient {
                         voiceName = voiceName,
                         systemPrompt = systemPrompt,
                         tools = tools,
+                        resumptionHandle = resumptionHandle,
                     ).toString()
-                    webSocket.send(setupJson)
+                    if (!webSocket.send(setupJson)) {
+                        CheviLogger.w("GeminiLive", "Failed to enqueue setup frame")
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -278,23 +312,33 @@ class GeminiLiveClient {
         )
     }
 
-    fun sendPcm16k(pcmBytes: ByteArray) {
-        val sock = activeSocket ?: return
-        if (!setupConfirmed) return
+    fun sendPcm16k(pcmBytes: ByteArray): Boolean {
+        val sock = activeSocket ?: return false
+        if (!setupConfirmed) return false
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
-        sock.send(GeminiLiveProtocol.buildAudioChunkJson(b64))
+        val ok = sock.send(GeminiLiveProtocol.buildAudioChunkJson(b64))
+        if (!ok) CheviLogger.w("GeminiLive", "Audio chunk dropped (socket buffer full/closing)")
+        return ok
     }
 
-    fun sendClientText(text: String) {
-        val sock = activeSocket ?: return
-        if (!setupConfirmed) return
-        sock.send(GeminiLiveProtocol.buildClientTextJson(text))
+    fun sendClientText(text: String): Boolean {
+        val sock = activeSocket ?: return false
+        if (!setupConfirmed) return false
+        val ok = sock.send(GeminiLiveProtocol.buildClientTextJson(text))
+        if (!ok) CheviLogger.w("GeminiLive", "Client text frame failed to send")
+        return ok
     }
 
-    fun sendToolResponse(id: String, name: String, result: String) {
-        val sock = activeSocket ?: return
-        if (!setupConfirmed) return
-        sock.send(GeminiLiveProtocol.buildToolResponseJson(id, name, result))
+    fun sendToolResponse(id: String, name: String, result: String): Boolean {
+        val sock = activeSocket ?: return false
+        if (!setupConfirmed) return false
+        val ok = sock.send(GeminiLiveProtocol.buildToolResponseJson(id, name, result))
+        if (!ok) CheviLogger.w("GeminiLive", "Tool response frame failed to send ($name)")
+        return ok
+    }
+
+    fun clearResumptionHandle() {
+        lastResumptionHandle = null
     }
 
     fun close() {
@@ -320,6 +364,17 @@ class GeminiLiveClient {
                         CheviLogger.i("GeminiLive", "User: ${ev.text}")
                     is LiveServerEvent.ToolCall ->
                         CheviLogger.i("GeminiLive", "ToolCall: ${ev.name}")
+                    is LiveServerEvent.ToolCallCancellation ->
+                        CheviLogger.w("GeminiLive", "ToolCallCancelled: ${ev.ids.joinToString()}")
+                    is LiveServerEvent.GoAway ->
+                        CheviLogger.w("GeminiLive", "Server GoAway received (timeLeft=${ev.timeLeft})")
+                    is LiveServerEvent.SessionResumptionUpdate -> {
+                        if (ev.resumable && ev.handle.isNotBlank()) {
+                            lastResumptionHandle = ev.handle
+                        } else if (!ev.resumable) {
+                            lastResumptionHandle = null
+                        }
+                    }
                     else -> {}
                 }
                 onEvent(ev)

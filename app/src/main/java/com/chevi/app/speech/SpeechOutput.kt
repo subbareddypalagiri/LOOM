@@ -88,6 +88,10 @@ class SpeechOutput(
     private val main = Handler(Looper.getMainLooper())
     private val idCounter = AtomicInteger(0)
     private val pendingUtterances = mutableSetOf<String>()
+    private val preInitQueue = ArrayDeque<Triple<String, CheviLanguage, Boolean>>()
+
+    @Volatile
+    private var cachedVoices: List<Voice> = emptyList()
 
     @Volatile
     private var ready = false
@@ -130,9 +134,23 @@ class SpeechOutput(
                         finishUtterance(utteranceId)
                     }
                 })
-                CheviLogger.i("SpeechOutput", "TTS initialized successfully")
+                cachedVoices = runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList())
+                CheviLogger.i("SpeechOutput", "TTS initialized successfully (${cachedVoices.size} voices cached)")
+                main.post {
+                    while (preInitQueue.isNotEmpty()) {
+                        val (queuedText, queuedLang, flush) = preInitQueue.removeFirst()
+                        enqueueInternal(queuedText, queuedLang, flushQueue = flush)
+                    }
+                }
             } else {
                 CheviLogger.e("SpeechOutput", "TTS initialization failed: status=$status")
+                main.post {
+                    preInitQueue.clear()
+                    _isSpeaking.value = false
+                    val cb = onIdleCallback
+                    onIdleCallback = null
+                    cb?.invoke()
+                }
             }
         }
     }
@@ -175,6 +193,7 @@ class SpeechOutput(
     fun stop() {
         main.post {
             onIdleCallback = null
+            preInitQueue.clear()
             synchronized(pendingUtterances) { pendingUtterances.clear() }
             _isSpeaking.value = false
             if (ready) tts?.stop()
@@ -194,7 +213,10 @@ class SpeechOutput(
         val engine = tts
         if (!ready || engine == null) return emptyList()
         val allowed = setOf("en", "te", "hi")
-        return (engine.voices ?: emptySet())
+        val voices = cachedVoices.ifEmpty {
+            runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList()).also { cachedVoices = it }
+        }
+        return voices
             .filter { v -> v.locale.language in allowed }
             .sortedWith(
                 compareByDescending<Voice> { it.quality }
@@ -233,7 +255,10 @@ class SpeechOutput(
     private fun enqueueInternal(text: String, language: CheviLanguage, flushQueue: Boolean) {
         val engine = tts
         if (!ready || engine == null) {
-            CheviLogger.w("SpeechOutput", "TTS not ready yet; dropping \"$text\"")
+            if (flushQueue) preInitQueue.clear()
+            if (preInitQueue.size >= MAX_PRE_INIT_QUEUE) preInitQueue.removeFirst()
+            preInitQueue.addLast(Triple(text, language, flushQueue))
+            CheviLogger.i("SpeechOutput", "TTS warming up; queued utterance (${preInitQueue.size} pending)")
             return
         }
         applyLocaleAndVoice(engine, language.ttsLocale)
@@ -242,25 +267,32 @@ class SpeechOutput(
         _isSpeaking.value = true
         val mode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val params = Bundle()
-        engine.speak(text, mode, params, uttId)
+        val rc = runCatching { engine.speak(text, mode, params, uttId) }.getOrDefault(TextToSpeech.ERROR)
+        if (rc == TextToSpeech.ERROR) {
+            CheviLogger.w("SpeechOutput", "engine.speak returned ERROR for $uttId")
+            finishUtterance(uttId)
+        }
     }
 
     private fun applyLocaleAndVoice(engine: TextToSpeech, target: Locale) {
         val currentSettings = settingsStore.current()
         engine.setSpeechRate(currentSettings.ttsSpeechRate.coerceIn(0.75f, 1.5f))
 
+        val voices = cachedVoices.ifEmpty {
+            runCatching { engine.voices?.toList().orEmpty() }.getOrDefault(emptyList()).also { cachedVoices = it }
+        }
         val preferredName = currentSettings.ttsVoiceName
         if (preferredName.isNotBlank()) {
-            val chosen = engine.voices?.firstOrNull { it.name == preferredName }
+            val chosen = voices.firstOrNull { it.name == preferredName }
             if (chosen != null && chosen.locale.language == target.language) {
                 engine.voice = chosen
                 return
             }
         }
 
-        val bestMatch = engine.voices
-            ?.filter { v -> v.locale.language == target.language }
-            ?.maxWithOrNull(
+        val bestMatch = voices
+            .filter { v -> v.locale.language == target.language }
+            .maxWithOrNull(
                 compareBy<Voice> { it.locale.country == "IN" }
                     .thenBy { it.quality }
                     .thenBy { !it.isNetworkConnectionRequired },
@@ -275,9 +307,9 @@ class SpeechOutput(
             engine.language = target
         } else {
             val fallback = Locale("en", "IN")
-            val bestFallback = engine.voices
-                ?.filter { v -> v.locale.language == fallback.language }
-                ?.maxWithOrNull(
+            val bestFallback = voices
+                .filter { v -> v.locale.language == fallback.language }
+                .maxWithOrNull(
                     compareBy<Voice> { it.locale.country == "IN" }
                         .thenBy { it.quality }
                         .thenBy { !it.isNetworkConnectionRequired },
@@ -290,6 +322,10 @@ class SpeechOutput(
                 engine.language = Locale.getDefault()
             }
         }
+    }
+
+    companion object {
+        private const val MAX_PRE_INIT_QUEUE = 8
     }
 
     private fun finishUtterance(utteranceId: String?) {
