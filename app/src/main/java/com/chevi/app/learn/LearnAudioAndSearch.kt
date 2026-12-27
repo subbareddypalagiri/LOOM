@@ -5,11 +5,31 @@ import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.chevi.app.audio.LiveAudioEngine
+import com.chevi.app.brain.GeminiLiveClient
+import com.chevi.app.brain.GeminiLlmClient
+import com.chevi.app.brain.LiveServerEvent
+import com.chevi.app.data.CheviSettings
+import com.chevi.app.data.LlmProvider
+import com.chevi.app.data.SettingsStore
 import com.chevi.app.diagnostics.CheviLogger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import java.util.Locale
+import java.util.concurrent.Executors
 
 data class SearchHit(
     val templateId: String,
@@ -132,15 +152,53 @@ data class AudioLectureState(
     val statusText: String = "",
     val chunkIndex: Int = 0,
     val totalChunks: Int = 0,
+    val isNeural: Boolean = false,
+    val voiceName: String = "",
 )
 
 /**
  * Hands-Free Audio Course Player for earbuds ("Podcast / Commute Teacher" mode).
- * Streams a chapter's sub-lessons (X.1 -> X.2 -> ... -> X.N) sequentially with
- * adjustable playback speed, pause/resume, skip, and doubt interrupt resume.
+ * Streams a chapter's sub-lessons (X.1 -> X.2 -> ... -> X.N) sequentially using
+ * Loom's crystal-clear Gemini Live 24kHz neural voice (Puck/Aoede/Kore/...) over a
+ * single warm WebSocket session per lecture, falling back to Android TTS strictly
+ * when offline or when no Gemini API key is configured.
  */
 class LearnAudioPlayer private constructor(context: Context) {
     private val appContext = context.applicationContext
+    private val settingsStore = SettingsStore.get(appContext)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val playbackDispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "LoomLectureAudio").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+
+    private val liveClient = GeminiLiveClient()
+    private val liveAudio = LiveAudioEngine()
+    private var neuralJob: Job? = null
+
+    @Volatile
+    private var lectureGen: Long = 0L
+
+    @Volatile
+    private var socketReady: Boolean = false
+
+    @Volatile
+    private var socketVoiceKey: String = ""
+
+    @Volatile
+    private var usingNeuralMode: Boolean = false
+
+    @Volatile
+    private var setupWaiter: CompletableDeferred<Boolean>? = null
+
+    @Volatile
+    private var activeTurnDone: CompletableDeferred<Boolean>? = null
+
+    @Volatile
+    private var currentChunkGotAudio: Boolean = false
+
+    @Volatile
+    private var lastChunkAudioAtMs: Long = 0L
+
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var queue: List<String> = emptyList()
@@ -153,9 +211,13 @@ class LearnAudioPlayer private constructor(context: Context) {
     private var currentChunkPos = 0
     private var pendingStart = false
     private var onSubAdvanceCallback: ((Int) -> Unit)? = null
+    private var detailProviderRef: ((Int) -> DeepLearnDetail?)? = null
 
     private val _state = MutableStateFlow(AudioLectureState())
     val state: StateFlow<AudioLectureState> = _state.asStateFlow()
+
+    private fun canUseNeural(settings: CheviSettings = settingsStore.current()): Boolean =
+        settings.provider == LlmProvider.GEMINI_DIRECT && settings.debugApiKey.replace(Regex("\\s+"), "").isNotBlank()
 
     private fun ensureTts() {
         if (tts != null) return
@@ -171,18 +233,18 @@ class LearnAudioPlayer private constructor(context: Context) {
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
-                        if (!_state.value.isPlaying || _state.value.isPaused) return
-                        advanceChunkOrSub()
+                        if (!_state.value.isPlaying || _state.value.isPaused || usingNeuralMode) return
+                        advanceChunkOrSubTts()
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        if (!_state.value.isPlaying || _state.value.isPaused) return
-                        advanceChunkOrSub()
+                        if (!_state.value.isPlaying || _state.value.isPaused || usingNeuralMode) return
+                        advanceChunkOrSubTts()
                     }
                 })
-                if (pendingStart) {
+                if (pendingStart && !usingNeuralMode) {
                     pendingStart = false
-                    speakCurrentChunk()
+                    speakCurrentChunkTts()
                 }
             } else {
                 CheviLogger.w("LearnAudioPlayer", "TTS init failed: $status")
@@ -201,7 +263,7 @@ class LearnAudioPlayer private constructor(context: Context) {
         onSubChanged: ((Int) -> Unit)? = null,
     ) {
         if (subModules.isEmpty()) return
-        ensureTts()
+        cancelActivePlayback(keepSocket = true)
         playlist = subModules
         playlistCourse = courseTitle
         playlistChapter = chapterNumber
@@ -210,18 +272,260 @@ class LearnAudioPlayer private constructor(context: Context) {
         onSubAdvanceCallback = onSubChanged
         detailProviderRef = detailProvider
         currentSubPos = startSubIndex.coerceIn(0, subModules.lastIndex)
-        loadSubChunksAndPlay(currentSubPos)
+        currentChunkPos = 0
+        loadSubChunksAndPlay(currentSubPos, resetChunk = true)
     }
 
-    private var detailProviderRef: ((Int) -> DeepLearnDetail?)? = null
-
-    private fun loadSubChunksAndPlay(subPos: Int) {
+    private fun loadSubChunksAndPlay(subPos: Int, resetChunk: Boolean = true) {
         val sub = playlist.getOrNull(subPos) ?: return
         val detail = detailProviderRef?.invoke(sub.index)
+        val settings = settingsStore.current()
+        val neural = canUseNeural(settings)
         val text = buildLectureScript(playlistCourse, playlistChapter, playlistChapterTitle, sub, detail)
-        queue = splitIntoChunks(text, maxChars = 320)
-        currentChunkPos = 0
+        val chunkLimit = if (neural) NEURAL_CHUNK_MAX_CHARS else FALLBACK_CHUNK_MAX_CHARS
+        queue = splitIntoChunks(text, maxChars = chunkLimit)
+        if (queue.isEmpty()) return
+        if (resetChunk) {
+            currentChunkPos = 0
+        } else {
+            currentChunkPos = currentChunkPos.coerceIn(0, queue.lastIndex)
+        }
         onSubAdvanceCallback?.invoke(sub.index)
+
+        if (neural) {
+            usingNeuralMode = true
+            val vName = settings.liveVoiceName.ifBlank { "Puck" }
+            _state.value = _state.value.copy(
+                isPlaying = true,
+                isPaused = false,
+                courseTitle = playlistCourse,
+                chapterNumber = playlistChapter,
+                chapterTitle = playlistChapterTitle,
+                subModuleIndex = sub.index,
+                subModuleTitle = sub.title,
+                totalSubModules = playlist.size,
+                statusText = "Connecting $vName · ${playlistChapter}.${sub.index + 1}",
+                chunkIndex = currentChunkPos + 1,
+                totalChunks = queue.size,
+                isNeural = true,
+                voiceName = vName,
+            )
+            startNeuralPlaybackLoop(settings)
+        } else {
+            startTtsFallbackAtCurrentPos(
+                reasonLabel = if (settings.debugApiKey.isBlank()) "Offline TTS (No API key)" else "Offline TTS",
+            )
+        }
+    }
+
+    private fun startNeuralPlaybackLoop(settings: CheviSettings) {
+        val myGen = ++lectureGen
+        neuralJob?.cancel()
+        neuralJob = scope.launch {
+            val liveModel = resolveLiveModel(settings)
+            if (myGen != lectureGen) return@launch
+            if (liveModel.isNullOrBlank()) {
+                CheviLogger.w("LearnAudioPlayer", "No Gemini Live model available; falling back to offline TTS")
+                startTtsFallbackAtCurrentPos("Offline TTS (No Live model)")
+                return@launch
+            }
+
+            val voiceName = settings.liveVoiceName.ifBlank { "Puck" }
+            val desiredKey = "$liveModel|$voiceName|$preferredLang"
+            var reconnectAttempted = false
+
+            while (isActive && myGen == lectureGen) {
+                val sub = playlist.getOrNull(currentSubPos) ?: break
+                val chunk = queue.getOrNull(currentChunkPos)
+
+                if (chunk == null) {
+                    if (_state.value.autoAdvance && currentSubPos + 1 < playlist.size) {
+                        currentSubPos++
+                        val nextSub = playlist[currentSubPos]
+                        val nextDetail = detailProviderRef?.invoke(nextSub.index)
+                        val nextText = buildLectureScript(playlistCourse, playlistChapter, playlistChapterTitle, nextSub, nextDetail)
+                        queue = splitIntoChunks(nextText, maxChars = NEURAL_CHUNK_MAX_CHARS)
+                        currentChunkPos = 0
+                        onSubAdvanceCallback?.invoke(nextSub.index)
+                        continue
+                    } else {
+                        stop(completedMsg = "Lecture finished ✓")
+                        break
+                    }
+                }
+
+                if (!socketReady || socketVoiceKey != desiredKey) {
+                    val connected = connectWarmSocket(myGen, settings.debugApiKey, liveModel, voiceName, desiredKey)
+                    if (myGen != lectureGen) return@launch
+                    if (!connected) {
+                        CheviLogger.w("LearnAudioPlayer", "Gemini Live connect failed; switching lecture to offline TTS")
+                        startTtsFallbackAtCurrentPos("Offline TTS (Fallback)")
+                        return@launch
+                    }
+                }
+
+                _state.value = _state.value.copy(
+                    isPlaying = true,
+                    isPaused = false,
+                    courseTitle = playlistCourse,
+                    chapterNumber = playlistChapter,
+                    chapterTitle = playlistChapterTitle,
+                    subModuleIndex = sub.index,
+                    subModuleTitle = sub.title,
+                    totalSubModules = playlist.size,
+                    statusText = "Neural ($voiceName) · ${playlistChapter}.${sub.index + 1}",
+                    chunkIndex = currentChunkPos + 1,
+                    totalChunks = queue.size.coerceAtLeast(1),
+                    isNeural = true,
+                    voiceName = voiceName,
+                )
+
+                val turnDone = CompletableDeferred<Boolean>()
+                activeTurnDone = turnDone
+                currentChunkGotAudio = false
+                lastChunkAudioAtMs = System.currentTimeMillis()
+                val turnStartMs = lastChunkAudioAtMs
+
+                val prompt = buildNarrationTurnPrompt(
+                    chunk = chunk,
+                    speed = _state.value.speed,
+                    language = preferredLang,
+                )
+                liveClient.sendClientText(prompt)
+
+                while (isActive && myGen == lectureGen && !turnDone.isCompleted) {
+                    delay(400L)
+                    val now = System.currentTimeMillis()
+                    val idleMs = now - lastChunkAudioAtMs
+                    val totalMs = now - turnStartMs
+                    if ((!currentChunkGotAudio && idleMs >= 10_000L) ||
+                        (currentChunkGotAudio && idleMs >= 7_500L) ||
+                        totalMs >= 90_000L
+                    ) {
+                        CheviLogger.w(
+                            "LearnAudioPlayer",
+                            "Neural lecture chunk timed out (gotAudio=$currentChunkGotAudio, total=${totalMs}ms)",
+                        )
+                        turnDone.complete(currentChunkGotAudio)
+                        break
+                    }
+                }
+
+                if (myGen != lectureGen) return@launch
+                val ok = if (turnDone.isCompleted && !turnDone.isCancelled) turnDone.await() else false
+                if (activeTurnDone === turnDone) activeTurnDone = null
+
+                if (ok) {
+                    reconnectAttempted = false
+                    withContext(playbackDispatcher) { }
+                    delay(220L)
+                    if (myGen != lectureGen) return@launch
+                    currentChunkPos++
+                } else if (!reconnectAttempted) {
+                    reconnectAttempted = true
+                    socketReady = false
+                    liveClient.close()
+                    CheviLogger.w("LearnAudioPlayer", "Retrying neural lecture chunk after reconnect")
+                } else {
+                    CheviLogger.w("LearnAudioPlayer", "Neural chunk retry failed; switching to offline TTS")
+                    startTtsFallbackAtCurrentPos("Offline TTS (Fallback)")
+                    return@launch
+                }
+            }
+        }
+    }
+
+    private suspend fun connectWarmSocket(
+        gen: Long,
+        apiKey: String,
+        model: String,
+        voiceName: String,
+        desiredKey: String,
+    ): Boolean {
+        socketReady = false
+        socketVoiceKey = desiredKey
+        liveClient.close()
+        liveAudio.startPlayback(useVoiceCommAttributes = false)
+
+        val setupDeferred = CompletableDeferred<Boolean>()
+        setupWaiter = setupDeferred
+
+        liveClient.connect(
+            apiKey = apiKey,
+            model = model,
+            voiceName = voiceName,
+            systemPrompt = buildTeacherNarratorPrompt(preferredLang),
+            tools = JSONArray(),
+        ) { ev ->
+            if (gen != lectureGen) return@connect
+            when (ev) {
+                is LiveServerEvent.SetupComplete -> {
+                    socketReady = true
+                    setupDeferred.complete(true)
+                    CheviLogger.i("LearnAudioPlayer", "Warm Gemini Live lecture connected ($model, voice=$voiceName)")
+                }
+                is LiveServerEvent.AudioOut24k -> {
+                    currentChunkGotAudio = true
+                    lastChunkAudioAtMs = System.currentTimeMillis()
+                    val pcm = ev.pcmBytes
+                    scope.launch(playbackDispatcher) {
+                        if (gen == lectureGen) {
+                            liveAudio.writePlaybackPcm(pcm)
+                        }
+                    }
+                }
+                is LiveServerEvent.TurnComplete -> {
+                    activeTurnDone?.complete(currentChunkGotAudio)
+                }
+                is LiveServerEvent.ClosedOrError -> {
+                    socketReady = false
+                    setupDeferred.complete(false)
+                    activeTurnDone?.complete(currentChunkGotAudio)
+                    if (ev.isError) {
+                        CheviLogger.w("LearnAudioPlayer", "Lecture socket closed: ${ev.reason}")
+                    }
+                }
+                else -> {}
+            }
+        }
+
+        val ready = withTimeoutOrNull(10_000L) { setupDeferred.await() } ?: false
+        if (setupWaiter === setupDeferred) setupWaiter = null
+        return ready && socketReady
+    }
+
+    private suspend fun resolveLiveModel(settings: CheviSettings): String? {
+        val saved = settings.liveModelName.trim()
+        if (saved.isNotBlank()) return saved
+        return when (val check = GeminiLlmClient.fetchAvailableModels(settings.debugApiKey)) {
+            is GeminiLlmClient.ModelCheckResult.Connected -> {
+                val picked = check.liveModels.firstOrNull()?.takeIf { it.isNotBlank() }
+                if (picked != null) {
+                    settingsStore.update { it.copy(liveModelName = picked) }
+                }
+                picked
+            }
+            is GeminiLlmClient.ModelCheckResult.Failed -> {
+                CheviLogger.w("LearnAudioPlayer", "Model resolve failed: ${check.reason}")
+                null
+            }
+        }
+    }
+
+    private fun startTtsFallbackAtCurrentPos(reasonLabel: String) {
+        usingNeuralMode = false
+        socketReady = false
+        liveClient.close()
+        liveAudio.stopPlayback()
+        ensureTts()
+
+        val sub = playlist.getOrNull(currentSubPos) ?: return
+        val detail = detailProviderRef?.invoke(sub.index)
+        val fullText = buildLectureScript(playlistCourse, playlistChapter, playlistChapterTitle, sub, detail)
+        if (queue.isEmpty() || queue.any { it.length > FALLBACK_CHUNK_MAX_CHARS + 60 }) {
+            queue = splitIntoChunks(fullText, maxChars = FALLBACK_CHUNK_MAX_CHARS)
+            currentChunkPos = currentChunkPos.coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+        }
         _state.value = _state.value.copy(
             isPlaying = true,
             isPaused = false,
@@ -231,39 +535,42 @@ class LearnAudioPlayer private constructor(context: Context) {
             subModuleIndex = sub.index,
             subModuleTitle = sub.title,
             totalSubModules = playlist.size,
-            statusText = "Playing ${playlistChapter}.${sub.index + 1}",
-            chunkIndex = 1,
+            statusText = "$reasonLabel · ${playlistChapter}.${sub.index + 1}",
+            chunkIndex = (currentChunkPos + 1).coerceAtLeast(1),
             totalChunks = queue.size.coerceAtLeast(1),
+            isNeural = false,
+            voiceName = "Offline TTS",
         )
         if (ttsReady) {
-            speakCurrentChunk()
+            speakCurrentChunkTts()
         } else {
             pendingStart = true
         }
     }
 
-    private fun speakCurrentChunk() {
+    private fun speakCurrentChunkTts() {
         val chunk = queue.getOrNull(currentChunkPos) ?: return
         val engine = tts ?: return
         applyLanguage(engine, preferredLang, chunk)
         engine.setSpeechRate(_state.value.speed)
+        val uid = "loom_lec_${System.nanoTime()}"
         val params = Bundle().apply {
-            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "loom_lec_${System.nanoTime()}")
+            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uid)
         }
-        engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, params, "loom_lec_${System.nanoTime()}")
+        engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, params, uid)
     }
 
-    private fun advanceChunkOrSub() {
+    private fun advanceChunkOrSubTts() {
         if (currentChunkPos + 1 < queue.size) {
             currentChunkPos++
             _state.value = _state.value.copy(
                 chunkIndex = currentChunkPos + 1,
                 totalChunks = queue.size,
             )
-            speakCurrentChunk()
+            speakCurrentChunkTts()
         } else if (_state.value.autoAdvance && currentSubPos + 1 < playlist.size) {
             currentSubPos++
-            loadSubChunksAndPlay(currentSubPos)
+            loadSubChunksAndPlay(currentSubPos, resetChunk = true)
         } else {
             stop(completedMsg = "Lecture finished ✓")
         }
@@ -273,33 +580,49 @@ class LearnAudioPlayer private constructor(context: Context) {
         val s = _state.value
         if (!s.isPlaying) return
         if (s.isPaused) {
-            _state.value = s.copy(isPaused = false, statusText = "Playing ${s.chapterNumber}.${s.subModuleIndex + 1}")
-            speakCurrentChunk()
+            val settings = settingsStore.current()
+            if (canUseNeural(settings)) {
+                usingNeuralMode = true
+                _state.value = s.copy(
+                    isPaused = false,
+                    statusText = "Neural (${settings.liveVoiceName.ifBlank { "Puck" }}) · ${s.chapterNumber}.${s.subModuleIndex + 1}",
+                    isNeural = true,
+                )
+                startNeuralPlaybackLoop(settings)
+            } else {
+                _state.value = s.copy(
+                    isPaused = false,
+                    statusText = "Offline TTS · ${s.chapterNumber}.${s.subModuleIndex + 1}",
+                    isNeural = false,
+                )
+                speakCurrentChunkTts()
+            }
         } else {
-            tts?.stop()
-            _state.value = s.copy(isPaused = true, statusText = "Paused at ${s.chapterNumber}.${s.subModuleIndex + 1}")
+            cancelActivePlayback(keepSocket = true)
+            _state.value = s.copy(
+                isPaused = true,
+                statusText = "Paused at ${s.chapterNumber}.${s.subModuleIndex + 1}",
+            )
         }
     }
 
     fun skipNextSub() {
         if (playlist.isEmpty()) return
         if (currentSubPos + 1 < playlist.size) {
-            tts?.stop()
+            cancelActivePlayback(keepSocket = true)
             currentSubPos++
-            loadSubChunksAndPlay(currentSubPos)
+            loadSubChunksAndPlay(currentSubPos, resetChunk = true)
         }
     }
 
     fun skipPrevSub() {
         if (playlist.isEmpty()) return
+        cancelActivePlayback(keepSocket = true)
         if (currentSubPos > 0) {
-            tts?.stop()
             currentSubPos--
-            loadSubChunksAndPlay(currentSubPos)
+            loadSubChunksAndPlay(currentSubPos, resetChunk = true)
         } else {
-            tts?.stop()
-            currentChunkPos = 0
-            speakCurrentChunk()
+            loadSubChunksAndPlay(0, resetChunk = true)
         }
     }
 
@@ -314,12 +637,31 @@ class LearnAudioPlayer private constructor(context: Context) {
 
     fun stop(completedMsg: String = "") {
         pendingStart = false
-        tts?.stop()
+        cancelActivePlayback(keepSocket = false)
         _state.value = AudioLectureState(
             speed = _state.value.speed,
             autoAdvance = _state.value.autoAdvance,
             statusText = completedMsg,
         )
+    }
+
+    private fun cancelActivePlayback(keepSocket: Boolean) {
+        lectureGen++
+        neuralJob?.cancel()
+        neuralJob = null
+        setupWaiter?.cancel()
+        setupWaiter = null
+        activeTurnDone?.cancel()
+        activeTurnDone = null
+        tts?.stop()
+        if (keepSocket) {
+            liveAudio.flushPlayback()
+        } else {
+            socketReady = false
+            socketVoiceKey = ""
+            liveClient.close()
+            liveAudio.stopPlayback()
+        }
     }
 
     private fun applyLanguage(engine: TextToSpeech, langPref: String, sample: String) {
@@ -337,6 +679,9 @@ class LearnAudioPlayer private constructor(context: Context) {
     }
 
     companion object {
+        const val NEURAL_CHUNK_MAX_CHARS = 580
+        const val FALLBACK_CHUNK_MAX_CHARS = 320
+
         @Volatile
         private var instance: LearnAudioPlayer? = null
 
@@ -344,6 +689,26 @@ class LearnAudioPlayer private constructor(context: Context) {
             instance ?: synchronized(this) {
                 instance ?: LearnAudioPlayer(context).also { instance = it }
             }
+
+        fun pacingInstructionForSpeed(speed: Float): String = when {
+            speed <= 0.9f -> "Speak slowly and deliberately with clear pauses so a beginner absorbs every detail."
+            speed <= 1.1f -> "Speak at a calm, warm, natural professor pace."
+            speed <= 1.35f -> "Speak at a slightly brisk, energetic, crystal-clear revision pace."
+            else -> "Speak at a crisp, fast review pace while keeping every word clear."
+        }
+
+        fun buildTeacherNarratorPrompt(language: String): String {
+            val lang = language.ifBlank { "English" }
+            return "You are Loom, a warm, crystal-clear human-sounding professor teaching inside the student's earbuds. " +
+                "Deliver ONLY the provided lesson passage naturally in $lang while keeping code keywords, class names, and technical terms in crisp English. " +
+                "Follow the requested pacing. Never add extra greetings, meta-commentary, or skip details."
+        }
+
+        fun buildNarrationTurnPrompt(chunk: String, speed: Float, language: String): String {
+            val lang = language.ifBlank { "English" }
+            val pacing = pacingInstructionForSpeed(speed)
+            return "$pacing Teach this passage naturally in $lang (keep technical terms in crisp English), without adding greetings or extra questions:\n\n$chunk"
+        }
 
         fun buildLectureScript(
             courseTitle: String,

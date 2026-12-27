@@ -375,6 +375,7 @@ fun LearnBoardTab(
                     },
                     onMarkDoneAndNext = { idx -> learnStore.markDeepLearnSubComplete(idx, advanceNext = true) },
                     onTeachSubOnBuds = { sub ->
+                        if (audioState.isPlaying) audioPlayer.stop()
                         learnStore.markLessonTurnActive()
                         onRunPrompt(
                             "DEEP LEARN VOICE LECTURE (${state.preferredLanguage}): Teach Sub-lesson ${sub.index + 1}/${state.deepLearn.subModules.size} '${sub.title}' (approx ${sub.estimatedMinutes} min depth) of Chapter ${state.deepLearn.chapterNumber} ('${state.deepLearn.chapterTitle}') in ${state.courseTitle}. Focus areas: ${sub.focusAreas}. Explain EVERY detail patiently like a great professor — do NOT skip or rush through brief summaries!",
@@ -441,6 +442,7 @@ fun LearnBoardTab(
             language = state.preferredLanguage,
             onDismiss = { showMockInterview = false },
             onVoiceInterview = { prompt ->
+                if (audioState.isPlaying) audioPlayer.stop()
                 learnStore.markLessonTurnActive()
                 onRunPrompt(prompt)
             },
@@ -465,6 +467,7 @@ fun LearnBoardTab(
             onRetry = { learnStore.retryQuiz() },
             onGenerateFresh = { learnStore.generateQuizAsync(forceRefresh = true) },
             onAskVoiceExplanation = { question ->
+                if (audioState.isPlaying) audioPlayer.stop()
                 learnStore.closeQuizPanel()
                 learnStore.markLessonTurnActive()
                 onRunPrompt(
@@ -472,6 +475,7 @@ fun LearnBoardTab(
                 )
             },
             onNextChapter = {
+                if (audioState.isPlaying) audioPlayer.stop()
                 learnStore.closeQuizPanel()
                 learnStore.markLessonTurnActive()
                 onRunPrompt(

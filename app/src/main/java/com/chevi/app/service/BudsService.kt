@@ -1271,7 +1271,14 @@ class BudsService : Service() {
             return
         }
         val s = settingsStore.current()
-        if (s.provider != LlmProvider.GEMINI_DIRECT || s.debugApiKey.isBlank() || _uiState.value.liveCallActive) {
+        if (_uiState.value.liveCallActive) {
+            geminiLiveClient.sendClientText(
+                "Speak this clearly, warmly, and naturally at an easy teacher pace without skipping anything: $cleaned",
+            )
+            onDone?.invoke()
+            return
+        }
+        if (s.provider != LlmProvider.GEMINI_DIRECT || s.debugApiKey.isBlank()) {
             speechOutput.speakImmediate(cleaned, fallbackLang, onDone)
             return
         }
@@ -1317,14 +1324,14 @@ class BudsService : Service() {
                 apiKey = s.debugApiKey,
                 model = liveModel,
                 voiceName = s.liveVoiceName,
-                systemPrompt = "You are Loom's voice narrator. Speak ONLY the exact message the user provides, naturally and warmly, without adding extra greetings or commentary.",
+                systemPrompt = "You are Loom's warm, crystal-clear human-sounding voice teacher and narrator. Speak ONLY the provided message naturally, clearly, and warmly in its exact language (keeping technical/code terms in crisp English), without extra greetings, filler, or skipping content.",
                 tools = org.json.JSONArray(),
             ) { ev ->
                 serviceScope.launch {
                     if (!isGenerationCurrent(speechGen, neuralSpeechGeneration)) return@launch
                     when (ev) {
                         is LiveServerEvent.SetupComplete -> {
-                            neuralSpeechClient.sendClientText("Speak this naturally in one short take: $cleaned")
+                            neuralSpeechClient.sendClientText("Speak this clearly, warmly, and naturally at an easy teacher pace without skipping anything: $cleaned")
                         }
                         is LiveServerEvent.AudioOut24k -> {
                             gotAudio = true
@@ -1347,14 +1354,14 @@ class BudsService : Service() {
                 }
             }
 
-            // Rolling inactivity guard (10s to start audio, up to 35s max) so teaching never cuts mid-sentence.
+            // Rolling inactivity guard (10s to start audio, 7.5s inter-chunk silence, 120s max) so long classes never cut off mid-sentence.
             val startedMs = System.currentTimeMillis()
             while (!finished && isGenerationCurrent(speechGen, neuralSpeechGeneration)) {
                 delay(1_000L)
                 val now = System.currentTimeMillis()
                 val idleMs = now - lastAudioAtMs
                 val totalMs = now - startedMs
-                if ((!gotAudio && idleMs >= 10_000L) || (gotAudio && idleMs >= 6_000L) || totalMs >= 35_000L) {
+                if ((!gotAudio && idleMs >= 10_000L) || (gotAudio && idleMs >= 7_500L) || totalMs >= 120_000L) {
                     CheviLogger.w("BudsService", "Neural one-shot voice timed out (gotAudio=$gotAudio, total=${totalMs}ms)")
                     completeOnce(fallbackToTts = !gotAudio)
                     break

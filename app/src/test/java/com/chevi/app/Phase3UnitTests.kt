@@ -609,12 +609,24 @@ class Phase3UnitTests {
         assertEquals("Today", plan.first().dayLabel)
         assertTrue(plan.any { it.dayLabel != "Today" })
 
-        // 4. Audio lecture script & chunker
+        // 4. Audio lecture script, chunker & neural narrator pacing prompts
         val chunks = com.chevi.app.learn.LearnAudioPlayer.splitIntoChunks(
             "Sentence one explains JVM. Sentence two explains bytecode. Sentence three explains ClassLoader.",
             maxChars = 58,
         )
         assertTrue(chunks.size >= 2)
+        val slowPace = com.chevi.app.learn.LearnAudioPlayer.pacingInstructionForSpeed(0.85f)
+        val normPace = com.chevi.app.learn.LearnAudioPlayer.pacingInstructionForSpeed(1.0f)
+        val fastPace = com.chevi.app.learn.LearnAudioPlayer.pacingInstructionForSpeed(1.5f)
+        assertTrue(slowPace.contains("slowly", ignoreCase = true))
+        assertTrue(normPace.contains("calm", ignoreCase = true))
+        assertTrue(fastPace.contains("fast", ignoreCase = true))
+        val narratorSys = com.chevi.app.learn.LearnAudioPlayer.buildTeacherNarratorPrompt("Telugu")
+        assertTrue(narratorSys.contains("Telugu"))
+        val turnPrompt = com.chevi.app.learn.LearnAudioPlayer.buildNarrationTurnPrompt("JVM executes bytecode.", 1.25f, "Telugu")
+        assertTrue(turnPrompt.contains("JVM executes bytecode."))
+        assertTrue(turnPrompt.contains("brisk", ignoreCase = true))
+        assertTrue(com.chevi.app.learn.LearnAudioPlayer.NEURAL_CHUNK_MAX_CHARS >= 500)
 
         // 5. Cheat sheet, Practice Lab, Interview & Photo-to-Course JSON parsers
         val cs = com.chevi.app.learn.SpacedRepetitionMath.parseCheatSheetJson(

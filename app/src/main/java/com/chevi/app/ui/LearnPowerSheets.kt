@@ -224,18 +224,19 @@ fun AudioLectureMiniBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val accent = if (audioState.isNeural) LoomPalette.Emerald else LoomPalette.GoldBright
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = LoomPalette.Emerald, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = audioState.statusText.ifBlank { "Audio Lecture" },
                             fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = LoomPalette.Emerald,
+                            color = accent,
                         )
                         Text(
                             text = audioState.subModuleTitle.ifBlank { audioState.chapterTitle },
